@@ -37,3 +37,6 @@ config.local.json
 .env
 .env.*
 !.env.example
+
+# Claude Code worktrees and local state
+.claude/

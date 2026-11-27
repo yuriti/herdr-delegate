@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""hc-relay <helper> <parent> <name> [--ask]: started by hc-delegate next to every helper. No model, no tokens.
+"""hc-relay <helper> <parent> <name> [--ask] [--task <text>] [--parent-session <kind:id>]: started by hc-delegate next to every helper. No model, no tokens.
    --ask: a question session the person talks to: no auto-reports (it reports ANSWER/TASK itself), journal only.
 
 1. Auto-report. hc tells a parent when a helper exits, blocks or fails — not when it merely finishes a turn. If the
@@ -7,12 +7,19 @@
    of its own, the relay sends its last answer to the parent: "AUTO-REPORT <name>: …".
 2. Cost journal. It labels the helper with its session (`session=claude:<id>` / `codex:<id>`) while it runs, and when
    the helper ends appends one line to $HC_DELEGATE_HOME/costs.jsonl: who, model, task, time, turns,
-   tokens, cost and flags (expensive, slow, many rounds, didn't report).
+   tokens, cost and flags (expensive, slow, many rounds, didn't report). As soon as the session is known it first
+   appends an {"event": "started"} line with the same identity fields, so a crash still leaves a way back
+   (`hc-delegate revive <name>`); the final line is written on any exit, SIGTERM of the relay included. It carries
+   end_ts and "ended": finished/removed = the helper ended by itself or was killed after being accepted;
+   lost/relay-terminated/no final line = it died with its parent or crashed (worth a revive).
+   --task: task text to record (a revived helper has no task in its argv). --parent-session: the parent's own
+   session (`claude:<id>` / `codex:<id>`), recorded as parent_session so a resumed parent can find its helpers.
 """
 from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -62,12 +69,12 @@ def last_answer(info, ident):
     return text if len(text) <= LIMIT else text[: LIMIT - 1] + "…"
 
 
-def journal(info, ident, name, parent, auto_reports):
-    use = costlib.usage_of(ident) or {}
+def journal(info, ident, name, parent, auto_reports, ask=False, task_text=None, parent_session=None, ended=None, started=False):
+    use = {} if started else (costlib.usage_of(ident) or {})
     labels = info.get("labels") or {}
     argv = info.get("argv") or []
-    started = info.get("created_ms") or 0
-    wall = round((int(time.time() * 1000) - started) / 1000) if started else None
+    created = info.get("created_ms") or 0
+    wall = round((int(time.time() * 1000) - created) / 1000) if created else None
     flags = []
     if use.get("kind") == "claude" and (use.get("cost_usd") or 0) > FLAG_CLAUDE_USD:
         flags.append("expensive")
@@ -79,67 +86,101 @@ def journal(info, ident, name, parent, auto_reports):
         flags.append("many-rounds")
     if auto_reports:
         flags.append("no-report")
-    task = (argv[-1] if argv else "").split("\n---\n")[0]
+    task = task_text if task_text is not None else (argv[-1] if argv else "").split("\n---\n")[0]
     rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "helper": info.get("address"), "name": info.get("name") or name,
            "parent": parent, "model": labels.get("model") or use.get("model"), "effort": labels.get("effort"),
            "depth": labels.get("depth"), "cwd": info.get("cwd"), "task": " ".join(task.split())[:300], "wall_s": wall,
            "turns": use.get("turns"), "tokens": use.get("total"), "uncached": use.get("uncached"),
-           "cost_usd": use.get("cost_usd"), "auto_reports": auto_reports, "flags": flags, "session": ident}
+           "cost_usd": use.get("cost_usd"), "auto_reports": auto_reports, "flags": flags, "session": ident,
+           "ask": bool(ask), "parent_session": parent_session}
+    if started:
+        rec["event"] = "started"
+    else:
+        rec["end_ts"] = rec["ts"]
+        rec["ended"] = ended or "unknown"
     costlib.JOURNAL.parent.mkdir(parents=True, exist_ok=True)
     with costlib.JOURNAL.open("a") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
-def main(helper, parent, name, ask=False):
+def main(helper, parent, name, ask=False, task_text=None, parent_session=None):
     info = hc_json("get", helper) or {"address": helper}
+    st = {"info": info, "ident": None, "ended": "relay-terminated"}
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))      # a killed relay still writes the final line
+    try:
+        watch(helper, parent, name, ask, task_text, parent_session, st)
+    finally:
+        journal(st["info"], st["ident"], name, parent, st.get("auto_reports", 0), ask, task_text, parent_session, st["ended"])
+
+
+def watch(helper, parent, name, ask, task_text, parent_session, st):
+    info = st["info"]
     ident = None
     auto_reports = 0
     proc = subprocess.Popen(["hc", "events", "--terminal", helper, "--json"], stdout=subprocess.PIPE, text=True)
     working_since = None
-    for line in proc.stdout:
-        try:
-            ev = json.loads(line)
-        except ValueError:
-            continue
-        p = ev.get("params") or {}
-        data = p.get("data") or {}
-        if ident is None:                     # remember the session while the helper still runs
-            fresh = hc_json("get", helper)
-            if fresh and fresh.get("state") == "live":
-                info = fresh
-                ident = costlib.identify(fresh)
-                if ident:
-                    sid = ident.get("session") or ident.get("prefix")
-                    subprocess.run(["hc", "label", helper, f"session={ident['kind']}:{sid}"], capture_output=True)
-        state = None
-        ended = p.get("type") in ("finished", "removed", "lost") or any(
-            t.get("address") == helper and t.get("state") == "finished" for t in ev.get("terminals") or [])
-        if ended:
-            break
-        if p.get("type") == "status":
-            state = (data.get("status") or {}).get("state")
-        elif p.get("type") == "turn":
-            state = data.get("state")
-        if state == "working" and working_since is None:
-            working_since = int(time.time() * 1000)
-        elif state in ("done", "idle") and working_since is not None:
-            time.sleep(1.5)                                   # let a last hc-tell land first
-            now = hc_json("get", helper) or {}
-            told = int((now.get("labels") or {}).get("told_ms") or 0)
-            kids = (hc_json("ls", "--label", "delegate=1") or {}).get("terminals", [])
-            waiting = any(t.get("parent") == helper and t.get("state") == "live" for t in kids)
-            if told < working_since and not waiting and not ask:     # it ended its turn to wait for its own helpers: not a report
-                subprocess.run(["hc", "send", parent, f"AUTO-REPORT {name}: {last_answer(now or info, ident)}"],
-                               capture_output=True)
-                auto_reports += 1
-            working_since = None
-    proc.terminate()
-    journal(info, ident, name, parent, auto_reports)
+    try:
+        for line in proc.stdout:
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            p = ev.get("params") or {}
+            data = p.get("data") or {}
+            if ident is None:                     # remember the session while the helper still runs
+                fresh = hc_json("get", helper)
+                if fresh and fresh.get("state") == "live":
+                    info = st["info"] = fresh
+                    ident = st["ident"] = costlib.identify(fresh)
+                    if ident:
+                        sid = ident.get("session") or ident.get("prefix")
+                        subprocess.run(["hc", "label", helper, f"session={ident['kind']}:{sid}"], capture_output=True)
+                        journal(fresh, ident, name, parent, 0, ask, task_text, parent_session, started=True)
+            state = None
+            etype = p.get("type")
+            ended = etype in ("finished", "removed", "lost") or any(
+                t.get("address") == helper and t.get("state") == "finished" for t in ev.get("terminals") or [])
+            if ended:
+                st["ended"] = etype if etype in ("finished", "removed", "lost") else "finished"
+                break
+            if etype == "status":
+                state = (data.get("status") or {}).get("state")
+            elif etype == "turn":
+                state = data.get("state")
+            if state == "working" and working_since is None:
+                working_since = int(time.time() * 1000)
+            elif state in ("done", "idle") and working_since is not None:
+                time.sleep(1.5)                                   # let a last hc-tell land first
+                now = hc_json("get", helper) or {}
+                told = int((now.get("labels") or {}).get("told_ms") or 0)
+                kids = (hc_json("ls", "--label", "delegate=1") or {}).get("terminals", [])
+                waiting = any(t.get("parent") == helper and t.get("state") == "live" for t in kids)
+                if told < working_since and not waiting and not ask:     # it ended its turn to wait for its own helpers: not a report
+                    subprocess.run(["hc", "send", parent, f"AUTO-REPORT {name}: {last_answer(now or info, ident)}"],
+                                   capture_output=True)
+                    auto_reports += 1
+                    st["auto_reports"] = auto_reports
+                working_since = None
+        else:
+            st["ended"] = "lost"                  # the event stream closed without an end event
+    finally:
+        proc.terminate()
 
 
 if __name__ == "__main__":
-    args = [a for a in sys.argv[1:] if a != "--ask"]
+    argv = sys.argv[1:]
+    opts = {}
+    for flag in ("--task", "--parent-session"):
+        if flag in argv:
+            i = argv.index(flag)
+            if i + 1 >= len(argv):
+                print(__doc__.strip())
+                sys.exit(2)
+            opts[flag] = argv[i + 1]
+            argv = argv[:i] + argv[i + 2:]
+    ask = "--ask" in argv
+    args = [a for a in argv if a != "--ask"]
     if len(args) != 3:
         print(__doc__.strip())
         sys.exit(2)
-    main(*args, ask="--ask" in sys.argv[1:])
+    main(*args, ask=ask, task_text=opts.get("--task"), parent_session=opts.get("--parent-session"))

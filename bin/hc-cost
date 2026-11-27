@@ -63,6 +63,7 @@ def cmd_log(flagged, n):
         recs = [json.loads(l) for l in costlib.JOURNAL.read_text().splitlines() if l.strip()]
     except OSError:
         recs = []
+    recs = [r for r in recs if r.get("event") != "started"]
     if flagged:
         recs = [r for r in recs if r.get("flags")]
     for r in recs[-n:]:

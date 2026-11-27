@@ -52,6 +52,9 @@ hc-delegate sonnet docs-fix "Fix typos in docs/*.md and report" --effort low   #
 hc-delegate terra run-tests "Run the test suite and triage failures"          # a Codex helper
 hc-delegate research --ask "Which library should we use for X?"               # question session (sonnet by default)
 hc-delegate ls                                                                # your helpers
+hc-delegate ls --dead                                                         # recent helpers that are gone, with a revive hint
+hc-delegate revive docs-fix                                                   # start a dead helper again with its context
+hc-delegate revive docs-fix --parent t42 --session 3f2a                       # under another parent / a specific journal entry
 
 hc-tell parent "DONE docs-fix | 3 files fixed | none"   # from a helper to the session that started it
 hc-tell docs-fix "FIX: also check README.md"            # to your helper
@@ -59,6 +62,23 @@ hc-tell docs-fix "FIX: also check README.md"            # to your helper
 hc-cost tree                  # this session and all its helpers, live or finished
 hc-cost log --flagged -n 20   # journal; flagged = expensive, slow, many rounds, no report
 ```
+
+## Lost a helper?
+
+If a helper's tab or terminal was closed by accident (or its parent session died), its conversation is not lost:
+`hc-relay` records the helper's session id in `costs.jsonl` as soon as it is known (a `"started"` line), then a final
+line with `end_ts` and `ended` (`finished`/`removed` = ended by itself or killed after being accepted; `lost`,
+`relay-terminated` or no final line = it died with its parent or crashed). The parent's own session is recorded as
+`parent_session`, so a resumed parent can find its helpers.
+
+```sh
+hc-delegate ls --dead              # recent helpers that are not live, newest last, each with a revive hint
+hc-delegate revive <name>          # claude --resume <id> / codex resume <id> in the same folder, same name and labels, new hc-relay
+```
+
+`revive` takes the latest journal entry with that name (full name or the short one), refuses if a live helper with that
+name exists or the folder is gone, and respects the usual limits (depth, `max_live`, `max_ask`, not pricier than you).
+`--parent <terminal>` attaches the revived helper to another (new) parent; `--session <id>` picks the exact entry.
 
 ## Message protocol
 

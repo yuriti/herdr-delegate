@@ -106,6 +106,7 @@ or it rests on the context of the current work that would take long to retell.
 - If they settle on a decision, it sends `TASK <name> | <what to do>`. That is a task agreed with the person: put it in
   your plan and do it as their request (by the usual rules — your own items, helpers, checks).
 - At most 3 open question sessions; they don't count toward the 3 helpers. List: `hc-delegate ls`.
+- A helper's tab was closed or it vanished? `hc-delegate ls --dead` lists the lost ones; `hc-delegate revive <name>` resumes it with its context (same folder, name and parent).
 
 ## While it works
 

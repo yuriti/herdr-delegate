@@ -149,3 +149,113 @@ class Limits(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Revive(Base):
+    def journal(self, *recs):
+        (self.home / "costs.jsonl").write_text("".join(json.dumps(r) + "\n" for r in recs))
+
+    def rec(self, **kw):
+        base = {"ts": "2026-01-01T10:00:00", "name": "t1-work", "parent": "t1", "model": "claude-haiku-5-5", "effort": "low",
+                "depth": "1", "cwd": self.tmp.name, "task": "do work", "session": {"kind": "claude", "session": "sess-old"},
+                "ended": "finished"}
+        base.update(kw)
+        return base
+
+    def runs(self):
+        return [c for c in self.calls() if c[0] == "run"]
+
+    def test_picks_latest_entry_full_and_short_name(self):
+        self.journal(self.rec(session={"kind": "claude", "session": "sess-old"}),
+                     self.rec(name="t1-other", session={"kind": "claude", "session": "sess-other"}),
+                     self.rec(ts="2026-01-02", session={"kind": "claude", "session": "sess-new"}))
+        for name in ("work", "t1-work"):
+            self.log.unlink(missing_ok=True)
+            r = self.run_cli("revive", name)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            argv = self.runs()[0]
+            self.assertEqual(argv[argv.index("--") + 1:][:3], ["claude", "--resume", "sess-new"])
+
+    def test_claude_argv_labels_cwd(self):
+        self.journal(self.rec())
+        self.assertEqual(self.run_cli("revive", "work").returncode, 0)
+        run = self.runs()[0]
+        self.assertEqual(run[run.index("--") + 1:], ["claude", "--resume", "sess-old", "--model", "claude-haiku-5-5",
+                                                       "--effort", "low", "--permission-mode", "auto"])
+        self.assertIn("t1-work", run)
+        self.assertIn("model=claude-haiku-5-5", run)
+        self.assertIn("depth=1", run)
+        self.assertEqual(run[run.index("--cwd") + 1], self.tmp.name)
+        relay = self.runs()[1]
+        self.assertIn("hc-relay", " ".join(relay))
+        self.assertIn("t1-work", relay)
+        self.assertIn("do work", relay)
+
+    def test_codex_argv(self):
+        self.journal(self.rec(model="gpt-6.1-terra", session={"kind": "codex", "prefix": "019abc"}))
+        self.assertEqual(self.run_cli("revive", "work").returncode, 0)
+        run = self.runs()[0]
+        tail = run[run.index("--") + 1:]
+        self.assertEqual(tail[:3], ["codex", "resume", "019abc"])
+        self.assertIn("gpt-6.1-terra", tail)
+
+    def test_refuses_live(self):
+        self.journal(self.rec())
+        r = self.run_cli("revive", "work", kids=[{"address": "k1", "parent": "t1", "state": "live", "name": "t1-work"}])
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("still live", r.stderr)
+        self.assertEqual(self.runs(), [])
+
+    def test_refuses_missing_folder(self):
+        self.journal(self.rec(cwd=f"{self.tmp.name}/gone"))
+        r = self.run_cli("revive", "work")
+        self.assertIn("folder", r.stderr)
+        self.assertIn("gone", r.stderr)
+        self.assertEqual(self.runs(), [])
+
+    def test_unknown_name_and_no_session(self):
+        self.journal(self.rec(session=None))
+        self.assertIn("no journal entry", self.run_cli("revive", "work").stderr)
+        self.assertIn("no journal entry", self.run_cli("revive", "nope").stderr)
+
+    def test_respects_max_live(self):
+        self.journal(self.rec())
+        kids = [{"address": f"k{i}", "parent": "t1", "state": "live", "name": f"x{i}"} for i in range(3)]
+        self.assertIn("3 live helpers", self.run_cli("revive", "work", kids=kids).stderr)
+
+    def test_parent_option_and_session_pick(self):
+        self.journal(self.rec(session={"kind": "claude", "session": "sess-a"}),
+                     self.rec(ts="2026-01-02", session={"kind": "claude", "session": "sess-b"}))
+        r = self.run_cli("revive", "work", "--parent", "t77", "--session", "sess-a")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        run = self.runs()[0]
+        self.assertEqual(run[run.index("--parent") + 1], "t77")
+        self.assertIn("sess-a", run)
+        self.assertEqual(self.runs()[1][self.runs()[1].index("t77") - 0], "t77")  # relay reports to the new parent
+
+    def test_parent_session_recorded_by_relay_args(self):
+        self.journal(self.rec())
+        me = {"address": "t1", "labels": {"session": "claude:parent-sess"}}
+        self.assertEqual(self.run_cli("revive", "work", me=me).returncode, 0)
+        relay = self.runs()[1]
+        self.assertEqual(relay[relay.index("--parent-session") + 1], "claude:parent-sess")
+
+    def test_start_passes_parent_session(self):
+        me = {"address": "t1", "labels": {"session": "codex:abc123"}}
+        self.assertEqual(self.run_cli("haiku", "x", "task", me=me).returncode, 0)
+        relay = self.runs()[1]
+        self.assertEqual(relay[relay.index("--parent-session") + 1], "codex:abc123")
+
+    def test_ls_dead(self):
+        self.journal(self.rec(), self.rec(name="t1-crash", event="started", ended=None),
+                     self.rec(name="t1-alive"), self.rec(name="t9-foreign", parent="t9"),
+                     self.rec(name="t1-resumed", parent="tOLD", parent_session="claude:parent-sess", ended="lost"))
+        me = {"address": "t1", "labels": {"session": "claude:parent-sess"}}
+        r = self.run_cli("ls", "--dead", me=me, kids=[{"address": "k", "parent": "t1", "state": "live", "name": "t1-alive"}])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("hc-delegate revive t1-work", r.stdout)
+        self.assertIn("hc-delegate revive t1-crash", r.stdout)
+        self.assertIn("hc-delegate revive t1-resumed", r.stdout)
+        self.assertNotIn("t1-alive", r.stdout)
+        self.assertNotIn("t9-foreign", r.stdout)
+        self.assertIn("died", r.stdout)
