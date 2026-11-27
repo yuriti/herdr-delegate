@@ -1,0 +1,13 @@
+{
+  "limits": {"max_depth": 3, "max_live": 3, "max_ask": 3},
+  "models": {
+    "luna":   {"runner": "codex",  "model": "gpt-6-luna",        "rank": 1},
+    "terra":  {"runner": "codex",  "model": "gpt-6.1-terra",     "rank": 2},
+    "haiku":  {"runner": "claude", "model": "claude-haiku-5-5",  "rank": 2},
+    "sol":    {"runner": "codex",  "model": "gpt-6.2-sol",       "rank": 3},
+    "sonnet": {"runner": "claude", "model": "claude-sonnet-5-5", "rank": 4},
+    "astra":  {"runner": "codex",  "model": "gpt-6.2-astra",     "rank": 4},
+    "opus":   {"runner": "claude", "model": "claude-opus-5-5",   "rank": 5},
+    "fable":  {"runner": "claude", "model": "claude-fable-5-2",  "rank": 6}
+  }
+}

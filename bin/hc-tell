@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""hc-tell: send a message to a session of your own group — and only there.
+
+  hc-tell parent "<text>"       the session that started you
+  hc-tell <name> "<text>"       your helper (short name as given to hc-delegate, or full) or a sibling helper
+
+Allowed: your parent, your children, your siblings (same parent). Only agent terminals (Claude, Codex), never a plain shell.
+Safe to allow in Codex rules (prefix_rule ["hc-tell"]) instead of a blanket `hc send`.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+
+AGENTS = ("claude-code", "codex")
+
+
+def fail(msg, code=2):
+    print(f"hc-tell: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def terminals():
+    r = subprocess.run(["hc", "ls", "--json"], capture_output=True, text=True)
+    if r.returncode:
+        fail(f"hc ls: {r.stderr.strip()}", r.returncode)
+    return json.loads(r.stdout).get("terminals", [])
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        sys.exit(0 if argv[:1] in (["-h"], ["--help"]) else 2)
+    to, text = argv
+    me = os.environ.get("HC_TERMINAL_ID")
+    if not me:
+        fail("run this inside a Herdr terminal (HC_TERMINAL_ID is not set)")
+    live = {t["address"]: t for t in terminals() if t.get("state") == "live"}
+    mine = live.get(me)
+    if not mine:
+        fail(f"can't see your own terminal {me}")
+    parent = mine.get("parent")
+    allowed = {a: t for a, t in live.items()
+               if a == parent or t.get("parent") == me or (parent and t.get("parent") == parent and a != me)}
+    if to == "parent":
+        if not parent or parent not in allowed:
+            fail("you have no live parent")
+        target = allowed[parent]
+    else:
+        names = [to, f"{me}-{to}", f"{parent}-{to}" if parent else None]
+        target = next((t for t in allowed.values() if t["address"] == to or t.get("name") in names), None)
+        if not target:
+            fail(f"{to} is not your parent, helper or sibling; allowed: "
+                 + (", ".join(sorted((t.get("name") or a) for a, t in allowed.items())) or "nobody"))
+    if target.get("agent") not in AGENTS:
+        fail(f"{target.get('name') or target['address']} is not an agent session ({target.get('agent')}); not typing into it")
+    r = subprocess.run(["hc", "send", target["address"], text], capture_output=True, text=True)
+    if r.returncode:
+        fail(f"hc send: {r.stderr.strip() or r.stdout.strip()}", r.returncode)
+    import time
+    subprocess.run(["hc", "label", me, f"told_ms={int(time.time() * 1000)}"], capture_output=True)  # hc-relay: reported
+    print(f"sent to {target.get('name') or target['address']} ({target['address']})")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

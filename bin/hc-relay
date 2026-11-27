@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""hc-relay <helper> <parent> <name> [--ask]: started by hc-delegate next to every helper. No model, no tokens.
+   --ask: a question session the person talks to: no auto-reports (it reports ANSWER/TASK itself), journal only.
+
+1. Auto-report. hc tells a parent when a helper exits, blocks or fails — not when it merely finishes a turn. If the
+   helper ends a turn without reporting (hc-tell marks the sender with a `told_ms` label) and isn't waiting for helpers
+   of its own, the relay sends its last answer to the parent: "AUTO-REPORT <name>: …".
+2. Cost journal. It labels the helper with its session (`session=claude:<id>` / `codex:<id>`) while it runs, and when
+   the helper ends appends one line to $HC_DELEGATE_HOME/costs.jsonl: who, model, task, time, turns,
+   tokens, cost and flags (expensive, slow, many rounds, didn't report).
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import costlib  # noqa: E402
+
+LIMIT = 900
+# Flags for the journal (adjust with experience).
+FLAG_CLAUDE_USD = 0.5
+FLAG_CODEX_UNCACHED = 150_000
+FLAG_WALL_S = 600
+FLAG_TURNS = 4
+
+
+def hc_json(*args):
+    r = subprocess.run(["hc", args[0], "--json", *args[1:]], capture_output=True, text=True)
+    return json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else None
+
+
+def last_answer(info, ident):
+    text = None
+    try:
+        if ident and ident["kind"] == "claude":
+            path = costlib.amu.claude_transcript(ident["session"])
+            for line in (path.read_text(errors="replace").splitlines() if path else []):
+                r = json.loads(line)
+                if r.get("type") == "assistant" and not r.get("isSidechain"):
+                    parts = [b.get("text", "") for b in (r.get("message") or {}).get("content") or []
+                             if isinstance(b, dict) and b.get("type") == "text"]
+                    if any(p.strip() for p in parts):
+                        text = "\n".join(parts)
+        elif ident and ident["kind"] == "codex":
+            found = costlib.amu.codex_rollout(ident["prefix"])
+            for line in (Path(found[0]).read_text(errors="replace").splitlines() if found else []):
+                r = json.loads(line)
+                p = r.get("payload") or {}
+                if r.get("type") == "event_msg" and p.get("type") == "task_complete" and p.get("last_agent_message"):
+                    text = p["last_agent_message"]
+    except Exception:  # noqa: BLE001 - fall back to the screen
+        text = None
+    if not text:
+        screen = subprocess.run(["hc", "read", info["address"], "--lines", "20"], capture_output=True, text=True).stdout
+        text = "\n".join(l for l in screen.splitlines() if l.strip())[-LIMIT:]
+    text = " ".join(text.split())
+    return text if len(text) <= LIMIT else text[: LIMIT - 1] + "…"
+
+
+def journal(info, ident, name, parent, auto_reports):
+    use = costlib.usage_of(ident) or {}
+    labels = info.get("labels") or {}
+    argv = info.get("argv") or []
+    started = info.get("created_ms") or 0
+    wall = round((int(time.time() * 1000) - started) / 1000) if started else None
+    flags = []
+    if use.get("kind") == "claude" and (use.get("cost_usd") or 0) > FLAG_CLAUDE_USD:
+        flags.append("expensive")
+    if use.get("kind") == "codex" and (use.get("uncached") or 0) > FLAG_CODEX_UNCACHED:
+        flags.append("expensive")
+    if wall and wall > FLAG_WALL_S:
+        flags.append("slow")
+    if (use.get("turns") or 0) > FLAG_TURNS:
+        flags.append("many-rounds")
+    if auto_reports:
+        flags.append("no-report")
+    task = (argv[-1] if argv else "").split("\n---\n")[0]
+    rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "helper": info.get("address"), "name": info.get("name") or name,
+           "parent": parent, "model": labels.get("model") or use.get("model"), "effort": labels.get("effort"),
+           "depth": labels.get("depth"), "cwd": info.get("cwd"), "task": " ".join(task.split())[:300], "wall_s": wall,
+           "turns": use.get("turns"), "tokens": use.get("total"), "uncached": use.get("uncached"),
+           "cost_usd": use.get("cost_usd"), "auto_reports": auto_reports, "flags": flags, "session": ident}
+    costlib.JOURNAL.parent.mkdir(parents=True, exist_ok=True)
+    with costlib.JOURNAL.open("a") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+
+def main(helper, parent, name, ask=False):
+    info = hc_json("get", helper) or {"address": helper}
+    ident = None
+    auto_reports = 0
+    proc = subprocess.Popen(["hc", "events", "--terminal", helper, "--json"], stdout=subprocess.PIPE, text=True)
+    working_since = None
+    for line in proc.stdout:
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        p = ev.get("params") or {}
+        data = p.get("data") or {}
+        if ident is None:                     # remember the session while the helper still runs
+            fresh = hc_json("get", helper)
+            if fresh and fresh.get("state") == "live":
+                info = fresh
+                ident = costlib.identify(fresh)
+                if ident:
+                    sid = ident.get("session") or ident.get("prefix")
+                    subprocess.run(["hc", "label", helper, f"session={ident['kind']}:{sid}"], capture_output=True)
+        state = None
+        ended = p.get("type") in ("finished", "removed", "lost") or any(
+            t.get("address") == helper and t.get("state") == "finished" for t in ev.get("terminals") or [])
+        if ended:
+            break
+        if p.get("type") == "status":
+            state = (data.get("status") or {}).get("state")
+        elif p.get("type") == "turn":
+            state = data.get("state")
+        if state == "working" and working_since is None:
+            working_since = int(time.time() * 1000)
+        elif state in ("done", "idle") and working_since is not None:
+            time.sleep(1.5)                                   # let a last hc-tell land first
+            now = hc_json("get", helper) or {}
+            told = int((now.get("labels") or {}).get("told_ms") or 0)
+            kids = (hc_json("ls", "--label", "delegate=1") or {}).get("terminals", [])
+            waiting = any(t.get("parent") == helper and t.get("state") == "live" for t in kids)
+            if told < working_since and not waiting and not ask:     # it ended its turn to wait for its own helpers: not a report
+                subprocess.run(["hc", "send", parent, f"AUTO-REPORT {name}: {last_answer(now or info, ident)}"],
+                               capture_output=True)
+                auto_reports += 1
+            working_since = None
+    proc.terminate()
+    journal(info, ident, name, parent, auto_reports)
+
+
+if __name__ == "__main__":
+    args = [a for a in sys.argv[1:] if a != "--ask"]
+    if len(args) != 3:
+        print(__doc__.strip())
+        sys.exit(2)
+    main(*args, ask="--ask" in sys.argv[1:])

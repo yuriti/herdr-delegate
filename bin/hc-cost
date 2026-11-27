@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""hc-cost: what sessions cost, from the agents' own logs. No model calls.
+
+  hc-cost tree [<terminal>]     this session (default: yours) and all its helpers, live or finished
+  hc-cost log [--flagged] [-n N]   the helper journal ($HC_DELEGATE_HOME/costs.jsonl), newest last
+
+Claude cost is estimated at API list prices (prices.json); Codex has no public price here — compare it by tokens.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import costlib  # noqa: E402
+
+
+def money(v):
+    return "—" if v is None else f"${v:.2f}"
+
+
+def num(v):
+    return "—" if v is None else f"{v:,}".replace(",", " ")
+
+
+def cmd_tree(root):
+    r = subprocess.run(["hc", "ls", "--all", "--json"], capture_output=True, text=True)
+    terms = json.loads(r.stdout).get("terminals", []) if r.returncode == 0 else []
+    kids = {}
+    for t in terms:
+        kids.setdefault(t.get("parent"), []).append(t["address"])
+    rows, total_usd, total_codex = [], 0.0, 0
+
+    def walk(addr, depth):
+        nonlocal total_usd, total_codex
+        info = costlib.hc_get(addr)
+        if not info:
+            return
+        use = costlib.usage_of(costlib.identify(info))
+        if use or depth == 0:
+            rows.append((depth, info, use))
+            if use and use.get("cost_usd"):
+                total_usd += use["cost_usd"]
+            if use and use.get("kind") == "codex":
+                total_codex += use.get("uncached") or 0
+        for k in kids.get(addr, []):
+            walk(k, depth + 1)
+
+    walk(root, 0)
+    print(f"{'session':34} {'model':20} {'turns':>5} {'tokens':>11} {'uncached':>10} {'cost':>7}  state")
+    for depth, info, use in rows:
+        label = ("  " * depth + (info.get("name") or info["address"]))[:34]
+        use = use or {}
+        print(f"{label:34} {str(use.get('model') or '—')[:20]:20} {num(use.get('turns')):>5} {num(use.get('total')):>11} "
+              f"{num(use.get('uncached')):>10} {money(use.get('cost_usd')):>7}  {info.get('state')}")
+    print(f"\nClaude ≈ {money(total_usd)} at API prices; Codex {num(total_codex)} tokens without cache")
+
+
+def cmd_log(flagged, n):
+    try:
+        recs = [json.loads(l) for l in costlib.JOURNAL.read_text().splitlines() if l.strip()]
+    except OSError:
+        recs = []
+    if flagged:
+        recs = [r for r in recs if r.get("flags")]
+    for r in recs[-n:]:
+        print(f"{r['ts']}  {r.get('name')}  {r.get('model')} {r.get('effort') or ''}  {r.get('wall_s')} s  turns {r.get('turns')}  "
+              f"{num(r.get('uncached'))} uncached  {money(r.get('cost_usd'))}  {','.join(r.get('flags') or []) or 'ok'}\n"
+              f"    {r.get('task', '')[:140]}")
+    if not recs:
+        print("journal is empty" + (" (no flagged helpers)" if flagged else ""))
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return
+    if argv[0] == "tree":
+        root = argv[1] if len(argv) > 1 else os.environ.get("HC_TERMINAL_ID")
+        if not root:
+            sys.exit("hc-cost: give a terminal or run inside Herdr")
+        return cmd_tree(root)
+    if argv[0] == "log":
+        n = int(argv[argv.index("-n") + 1]) if "-n" in argv else 20
+        return cmd_log("--flagged" in argv, n)
+    sys.exit(__doc__.strip())
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
