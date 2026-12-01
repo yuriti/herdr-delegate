@@ -39,6 +39,7 @@ class Base(unittest.TestCase):
         self.home = t / "home"
         self.home.mkdir()
         self.log = t / "calls.log"
+        self.claude_json = t / "claude.json"
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -49,7 +50,8 @@ class Base(unittest.TestCase):
         if config is not None:
             (self.home / "config.json").write_text(config if isinstance(config, str) else json.dumps(config))
         env = dict(os.environ, PATH=f"{self.tmp.name}/fakebin:{os.environ['PATH']}", HC_TERMINAL_ID="t1",
-                   HC_DELEGATE_HOME=str(self.home), FAKE_HC_STATE=f"{self.tmp.name}/state.json", FAKE_HC_LOG=str(self.log))
+                   HC_DELEGATE_HOME=str(self.home), FAKE_HC_STATE=f"{self.tmp.name}/state.json", FAKE_HC_LOG=str(self.log),
+                   HC_DELEGATE_CLAUDE_JSON=str(self.claude_json))
         return subprocess.run([sys.executable, str(BIN / "hc-delegate"), *args], capture_output=True, text=True, env=env)
 
     def calls(self):
@@ -259,3 +261,47 @@ class Revive(Base):
         self.assertNotIn("t1-alive", r.stdout)
         self.assertNotIn("t9-foreign", r.stdout)
         self.assertIn("died", r.stdout)
+
+
+class Trust(Base):
+    """A Claude helper in a new folder under a trusted parent must not stop at the folder-trust prompt."""
+
+    def projects(self):
+        return json.loads(self.claude_json.read_text())["projects"]
+
+    def start_in(self, cwd):
+        env = dict(os.environ, PATH=f"{self.tmp.name}/fakebin:{os.environ['PATH']}", HC_TERMINAL_ID="t1",
+                   HC_DELEGATE_HOME=str(self.home), FAKE_HC_STATE=f"{self.tmp.name}/state.json",
+                   FAKE_HC_LOG=str(self.log), HC_DELEGATE_CLAUDE_JSON=str(self.claude_json))
+        (Path(self.tmp.name) / "state.json").write_text(json.dumps({"me": {"address": "t1", "labels": {}}, "kids": []}))
+        return subprocess.run([sys.executable, str(BIN / "hc-delegate"), "haiku", "x", "do it"],
+                              capture_output=True, text=True, env=env, cwd=cwd)
+
+    def setUp(self):
+        super().setUp()
+        self.parent = Path(os.path.realpath(self.tmp.name)) / "sites"
+        self.child = self.parent / "newproj"
+        self.child.mkdir(parents=True)
+
+    def test_inherits_from_trusted_parent(self):
+        self.claude_json.write_text(json.dumps({"other": 1, "projects": {str(self.parent): {"hasTrustDialogAccepted": True}}}))
+        r = self.start_in(self.child)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIs(self.projects()[str(self.child)]["hasTrustDialogAccepted"], True)
+        self.assertEqual(json.loads(self.claude_json.read_text())["other"], 1)
+
+    def test_no_trusted_parent_leaves_file(self):
+        before = json.dumps({"projects": {str(self.parent): {"hasTrustDialogAccepted": False}}})
+        self.claude_json.write_text(before)
+        self.assertEqual(self.start_in(self.child).returncode, 0)
+        self.assertEqual(self.claude_json.read_text(), before)
+
+    def test_explicit_distrust_kept(self):
+        self.claude_json.write_text(json.dumps({"projects": {
+            str(self.parent): {"hasTrustDialogAccepted": True}, str(self.child): {"hasTrustDialogAccepted": False}}}))
+        self.start_in(self.child)
+        self.assertIs(self.projects()[str(self.child)]["hasTrustDialogAccepted"], False)
+
+    def test_missing_config_is_fine(self):
+        self.assertEqual(self.start_in(self.child).returncode, 0)
+        self.assertFalse(self.claude_json.exists())

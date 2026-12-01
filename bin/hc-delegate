@@ -108,6 +108,48 @@ def project_root():
     return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else os.getcwd()
 
 
+def claude_config_file():
+    if os.environ.get("HC_DELEGATE_CLAUDE_JSON"):
+        return os.environ["HC_DELEGATE_CLAUDE_JSON"]
+    base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~")
+    return os.path.join(base, ".claude.json")
+
+
+def inherit_trust(folder):
+    """Mark folder trusted for Claude Code if a parent folder already is (not the home folder itself).
+    Claude Code asks about every new folder even under a trusted one, and a helper can't answer that prompt.
+    The person's own decisions stay: an explicit "not trusted" entry for the folder is left alone."""
+    path = claude_config_file()
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return False
+    projects = data.get("projects")
+    if not isinstance(projects, dict):
+        return False
+    folder = os.path.realpath(folder)
+    entry = projects.get(folder)
+    if isinstance(entry, dict) and "hasTrustDialogAccepted" in entry:
+        return False
+    home = os.path.realpath(os.path.expanduser("~"))
+    parent = os.path.dirname(folder)
+    while parent and parent != home and parent != os.path.dirname(parent):
+        if (projects.get(parent) or {}).get("hasTrustDialogAccepted") is True:
+            break
+        parent = os.path.dirname(parent)
+    else:
+        return False
+    if parent == home:
+        return False
+    projects.setdefault(folder, {})["hasTrustDialogAccepted"] = True
+    tmp = f"{path}.hc-delegate.{os.getpid()}"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp, path)
+    return True
+
+
 def live_children(addr, ask=False):
     """Live helpers started with hc-delegate (other children don't count); ask=True: question sessions only."""
     # `hc ls --json` omits labels, so ask the core which helpers carry ask=1.
@@ -308,6 +350,7 @@ def cmd_start(alias, name, task, effort, ask=False):
         argv = ["codex", "--no-daemon", "-m", model, "-c", f'model_reasoning_effort="{effort}"', "--approve-for-me", task + ending]
     else:
         argv = ["claude", "--model", model, "--effort", effort, "--permission-mode", "auto", task + ending]
+        inherit_trust(project_root())
     out = hc("run", "--bg", "--name", full, "--label", f"model={model}", "--label", f"depth={depth + 1}",
              "--label", "delegate=1", "--label", f"effort={effort}", *(["--label", "ask=1"] if ask else []), "--cwd", project_root(), "--", *argv)
     start_relay(out["address"], addr, full, ask, session_of(info), task=None)
