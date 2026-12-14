@@ -6,7 +6,7 @@
                                        a question session the person talks to in its own terminal (default: sonnet)
   hc-delegate ls                       your helpers and their status
   hc-delegate ls --dead                recent helpers that are no longer live (journal), with a revive hint
-  hc-delegate accept <full-name>       close a reviewed helper and verify removal (keeps Git work)
+  hc-delegate accept <full-name>       close a helper when no follow-up remains (keeps Git work)
   hc-delegate revive <name> [--parent <terminal>] [--session <id>]
                                        start a dead helper again WITH its context (claude --resume / codex resume) in
                                        its folder, same name and labels, a new hc-relay. --parent attaches it to another
@@ -89,7 +89,7 @@ if CODEX_ONLY:
   hc-delegate <model> <name> "<task>" [--effort low|medium|high] [--read-only]
   hc-delegate [<model>] <name> --ask "<question>"   (read-only, default sol)
   hc-delegate ls [--dead]
-  hc-delegate accept <full-name>       close a reviewed helper and verify removal (keeps Git work)
+  hc-delegate accept <full-name>       close a helper when no follow-up remains (keeps Git work)
   hc-delegate revive <name> [--session <id>] [--parent <terminal>]
   hc-delegate worktree <name>          prepare a managed checkout without starting a helper
   hc-delegate cleanup [--apply]        preview or remove merged, clean, pushed worktrees
@@ -301,7 +301,7 @@ def cmd_accept(name):
         fail("helper still has live child sessions")
     if info.get("state") == "live":
         if (info.get("status") or {}).get("state") not in ("done", "idle"):
-            fail("wait for the helper to finish its turn before accepting")
+            fail("wait for the helper to finish its turn before closing")
         hc("kill", addr)
     elif info.get("state") != "finished":
         fail("unknown helper state")
@@ -376,9 +376,9 @@ def cmd_revive(name, new_parent=None, session=None):
     parent = new_parent or addr
     ask = bool(entry.get("ask"))
     if ask and len(live_children(parent, ask=True)) >= MAX_ASK:
-        fail(f"{parent} already has {MAX_ASK} question sessions open; close one first")
+        fail(f"{parent} already has {MAX_ASK} question sessions open; ask the person to close one first")
     if not ask and len(live_children(parent)) >= MAX_LIVE:
-        fail(f"{parent} already has {MAX_LIVE} live helpers; wait for one or close a reviewed one (hc-delegate accept <full-name>)")
+        fail(f"{parent} already has {MAX_LIVE} live helpers; wait for one or close one that needs no follow-up (hc-delegate accept <full-name>)")
     read_only = CODEX_ONLY and (ask or entry.get("read_only"))
     if kind == "codex":
         if CODEX_ONLY:
@@ -425,7 +425,7 @@ def cmd_start(alias, name, task, effort, ask=False, read_only=False):
     if ask and len(live_children(addr, ask=True)) >= MAX_ASK:
         fail(f"you already have {MAX_ASK} question sessions open; ask the person to close one, or answer yourself")
     if not ask and len(live_children(addr)) >= MAX_LIVE:
-        fail(f"you already have {MAX_LIVE} live helpers; wait for one or close a reviewed one (hc-delegate accept <full-name>)")
+        fail(f"you already have {MAX_LIVE} live helpers; wait for one or close one that needs no follow-up (hc-delegate accept <full-name>)")
     full = f"{addr}-{name}"[:32]
     cwd = project_root()
     if CODEX_ONLY:
@@ -477,7 +477,7 @@ def cmd_start(alias, name, task, effort, ask=False, read_only=False):
               f"It sends ANSWER/TASK with hc-tell. Don't kill it: the person closes it.")
         return
     print(f"started {full} ({out.get('address')}): {model} {effort}, depth {depth + 1}. "
-          f"It reports with hc-tell; keep working. Talk to it: hc-tell {name} \"...\". After review, close with: hc-delegate accept {full}")
+          f"It reports with hc-tell; keep working. Talk to it: hc-tell {name} \"...\". When no follow-up remains, close with: hc-delegate accept {full}")
 
 
 def main(argv):

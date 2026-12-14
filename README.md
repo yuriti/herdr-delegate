@@ -117,14 +117,18 @@ All messages are one English line, `<KIND> <name> | <payload>`:
 
 `hc-tell` only reaches your parent, children and siblings, and only agent terminals, never a plain shell.
 
-### Accepting work
+### Reviewing work and closing helpers
 
 Review the result when the helper reports `DONE` or the relay sends `AUTO-REPORT`.
-Send `FIX` to the same helper if needed. Once satisfied, use the full name from
+Send `FIX` to the same helper if needed. Accepting a result leaves the session
+available for planned follow-ups such as CI, review fixes or user feedback.
+When you no longer need its context, use the full name from
 `hc-delegate ls` to run `hc-delegate accept <full-name>`. It closes your direct
 work helper and checks that its terminal disappeared from `hc ls --all`.
 It leaves the branch and worktree intact for separate cleanup after merge.
-Only the user closes question sessions (`--ask`).
+Before finishing, check `hc-delegate ls`, close unneeded helpers for this task
+and explain why each remaining session is open. Only the user closes question
+sessions (`--ask`).
 
 ## Limits
 

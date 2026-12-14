@@ -147,12 +147,15 @@ Your helpers: `hc-delegate ls`. Message a helper: `hc-tell <name> "…"`; your p
 
 Accept by facts, not by reading code: run the tests, look at `git diff --stat` and failures. Reading a helper's code in
 full is the same expensive steps you got rid of; open only what failed or looks odd. If something is wrong — one message
-to the same helper (`hc-tell <name> "FIX: …"`), don't start a new one. After accepting the result, immediately run
-`hc-delegate accept <full-name>` with the name from `hc-delegate ls`. Wait for the turn to finish if needed.
-Keep sessions open for fixes or `STUCK`. Only the user closes `--ask` sessions.
-Before reporting completion check `hc-delegate ls` for helpers from this task and resolve or report any failed closure.
+to the same helper (`hc-tell <name> "FIX: …"`), don't start a new one. Keep it open for rework or `STUCK`.
 
-The command verifies session removal and preserves Git work. For edits:
+After accepting a result, decide whether this task still needs the helper's context. Keep it open for a specific follow-up such as review fixes, CI failures, the next development step or user feedback. Reassess when that step ends. Only the user closes `--ask` sessions.
+
+When no further work is planned for a helper, run `hc-delegate accept <full-name>` using the name from `hc-delegate ls`. This also applies to read-only and revived helpers. Wait for the turn to finish if needed. The command verifies removal and preserves Git work.
+
+Before reporting completion, run `hc-delegate ls`. Close any remaining work helpers from this task that are no longer needed, then check the list again. Name each session left open for this task and explain why. Report any failed closure.
+
+For edits:
 - write into the current work's note (a plan or notes file): branch, worktree, commit or PR, status (not pushed / PR open /
   merged) — you have no memory between conversations, only files;
 - when the PR is merged and the worktree is clean (`git status --porcelain` and `git log @{u}..HEAD` print nothing) —
