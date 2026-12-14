@@ -1,6 +1,6 @@
 ---
 name: delegate
-description: Delegate independent work to separate Codex sessions in Herdr via hc-delegate. Use for authorized parallel implementation, independent review, research or a separate user question.
+description: Delegate independent work to separate Codex sessions in Herdr via hc-delegate. Use for authorized parallel implementation, independent review or research.
 ---
 
 # Delegate
@@ -11,7 +11,7 @@ Keep integration and tightly coupled work in the parent session. Give each helpe
 
 ## Model selection
 
-Prefer `luna` for simple tasks. Specify the model and `--effort` on every new launch, including `--ask`. Honor the user's explicit choice. Check available aliases with `hc-delegate --help`.
+Prefer `luna` for simple tasks. Specify the model and `--effort` on every new launch. Honor the user's explicit choice. Check available aliases with `hc-delegate --help`.
 
 | Task | Model | --effort |
 |---|---|---|
@@ -31,18 +31,17 @@ Run commands in the intended Git repository inside Herdr. Check `hc-delegate ls`
 
 - Edits — `hc-delegate sol parser "Fix date parsing in src/parser and add tests. Leave other files untouched." --effort medium`. The CLI creates a branch and worktree from the current HEAD. Uncommitted parent changes are excluded. Do not create a second worktree.
 - Read-only analysis — `hc-delegate luna lookup "Locate timeout settings and report files and lines." --effort low --read-only`. Review another branch from its worktree.
-- Separate user conversation — `hc-delegate sol question --ask "User question" --effort medium`. Pass the original question verbatim. The user closes this session.
 - Outside Git, use read-only mode. If isolation fails, never fall back to writing in the main checkout.
 
 ## Coordination
 
-Continue your own work in parallel. Use `hc-tell <name> "message"` for clarification. Helpers report via `hc-tell parent "DONE <name> | result"` or `STUCK`. Question sessions return `ANSWER` and agreed `TASK` messages. Helpers must not launch more sessions. Tell helpers the original request language for user-facing results.
+Continue your own work in parallel. Use `hc-tell <name> "message"` for clarification. Helpers report via `hc-tell parent "DONE <name> | result"` or `STUCK`. Helpers must not launch more sessions. Tell helpers the original request language for user-facing results.
 
 Review each `DONE` or `AUTO-REPORT` before closing the session. Check changes and tests in the assigned worktree. Send corrections to the same helper with `hc-tell <name> "FIX: …"`. Keep it open for rework or `STUCK`.
 
 Record the branch, worktree, commit or PR and publication status for accepted edits in the work note. Handle worktree cleanup separately after merge.
 
-After accepting a result, decide whether this task still needs the helper's context. Keep it open for a specific follow-up such as review fixes, CI failures, the next development step or user feedback. Reassess when that step ends. Only the user closes `--ask` sessions.
+After accepting a result, decide whether this task still needs the helper's context. Keep it open for a specific follow-up such as review fixes, CI failures, the next development step or user feedback. Reassess when that step ends.
 
 When no further work is planned for a helper, run `hc-delegate accept <full-name>` using the name from `hc-delegate ls`. This also applies to read-only and revived helpers. Wait for the turn to finish if needed. The command verifies removal and preserves Git work.
 

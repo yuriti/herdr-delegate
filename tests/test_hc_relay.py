@@ -59,6 +59,8 @@ class Relay(unittest.TestCase):
         self.assertTrue(final["end_ts"])
         self.assertEqual(final["task"], "task text")
         self.assertEqual(final["session"], started["session"])
+        for entry in (started, final):
+            self.assertNotIn("ask", entry)
 
     def test_killed_relay_still_journals(self):
         p = self.spawn()

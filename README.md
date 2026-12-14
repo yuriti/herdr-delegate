@@ -9,9 +9,8 @@ Unofficial; not affiliated with Herdr.
 A set of command-line tools plus one skill (`delegate`) for Claude Code and Codex.
 
 - **Delegation**: a session starts a helper (`hc-delegate`) on a separable piece of work, keeps doing its own part, and gets the result as a message (`hc-tell`).
-- **Question sessions** (`--ask`): a session the *person* talks to in its own terminal, for questions that need code search or research; it reports back with `ANSWER` / `TASK`.
 - **Cost journal**: every helper's tokens and estimated cost are appended to a journal when it ends (`hc-relay`), and reported by `hc-cost`.
-- **Limits**: depth, number of live helpers, number of question sessions, and "never pick a model pricier than your own".
+- **Limits**: depth, number of live helpers, and "never pick a model pricier than your own".
 
 ## Requirements
 
@@ -33,8 +32,7 @@ can resolve the live parent when the daemon inherited another terminal ID.
   `.claude/worktrees/<parent>-parser` on branch `delegate/<parent>-parser`
   from the caller's committed HEAD. Existing paths and branches are preserved.
 - `hc-delegate terra review "Review the parser" --read-only` uses the caller's
-  checkout in the read-only sandbox. `hc-delegate q --ask "How does it work?"`
-  does the same with Sol in an interactive question session.
+  checkout in the read-only sandbox.
 - The journal stays intact. Only Codex entries can be revived. Token reports
   filter other providers. A failed launch can leave its prepared checkout in
   place. Check the printed path and `hc-delegate ls` before retrying.
@@ -62,7 +60,7 @@ mkdir -p ~/.config/herdr-delegate
 cp config.example.json ~/.config/herdr-delegate/config.json
 ```
 
-- `config.json`: `limits` (`max_depth`, `max_live`, `max_ask`) and `models` (alias → `runner` `claude`|`codex`, `model` id, `rank` = relative price, higher is pricier). Missing file means built-in defaults.
+- `config.json`: `limits` (`max_depth`, `max_live`) and `models` (alias → `runner` `claude`|`codex`, `model` id, `rank` = relative price, higher is pricier). Missing file means built-in defaults.
 - `prices.json`: USD per 1M tokens per model id. Copied from `prices.example.json` on first use; `null` means tokens are counted but not priced. The example prices are placeholders: set your own.
 - `costs.jsonl`: the helper journal, written by `hc-relay`.
 
@@ -71,7 +69,6 @@ cp config.example.json ~/.config/herdr-delegate/config.json
 ```sh
 hc-delegate sonnet docs-fix "Fix typos in docs/*.md and report" --effort low   # start a helper
 hc-delegate terra run-tests "Run the test suite and triage failures"          # a Codex helper
-hc-delegate research --ask "Which library should we use for X?"               # question session (sonnet by default)
 hc-delegate ls                                                                # your helpers
 hc-delegate ls --dead                                                         # recent helpers that are gone, with a revive hint
 hc-delegate revive docs-fix                                                   # start a dead helper again with its context
@@ -98,7 +95,7 @@ hc-delegate revive <name>          # claude --resume <id> / codex resume <id> in
 ```
 
 `revive` takes the latest journal entry with that name (full name or the short one), refuses if a live helper with that
-name exists or the folder is gone, and respects the usual limits (depth, `max_live`, `max_ask`, not pricier than you).
+name exists or the folder is gone, and respects the usual limits (depth, `max_live`, not pricier than you).
 `--parent <terminal>` attaches the revived helper to another (new) parent; `--session <id>` picks the exact entry.
 
 ## Message protocol
@@ -110,8 +107,6 @@ All messages are one English line, `<KIND> <name> | <payload>`:
 | `DONE` | helper → parent | result or path to a file with it, plus short notes |
 | `STUCK` | helper → parent | what blocks the helper |
 | `AUTO-REPORT` | relay → parent | helper ended a turn without reporting; its last answer follows |
-| `ANSWER` | question session → parent | gist of the first answer given to the person |
-| `TASK` | question session → parent | work agreed with the person, self-contained |
 | `TAKE` | parent → helper | parent does that piece itself, helper should skip it |
 | `FIX` | parent → helper | corrections after review; same helper, no new one |
 
@@ -127,12 +122,11 @@ When you no longer need its context, use the full name from
 work helper and checks that its terminal disappeared from `hc ls --all`.
 It leaves the branch and worktree intact for separate cleanup after merge.
 Before finishing, check `hc-delegate ls`, close unneeded helpers for this task
-and explain why each remaining session is open. Only the user closes question
-sessions (`--ask`).
+and explain why each remaining session is open.
 
 ## Limits
 
-Defaults: `max_depth` 3 (helpers of helpers), `max_live` 3 live helpers per session, `max_ask` 3 open question sessions (not counted in `max_live`). A helper may not use a model with a higher `rank` than its own.
+Defaults: `max_depth` 3 (helpers of helpers), `max_live` 3 live helpers per session. A helper may not use a model with a higher `rank` than its own.
 
 ## Codex rules
 

@@ -28,10 +28,7 @@ elif a[0] in ("kill", "rm"):
     with open(os.environ["FAKE_HC_STATE"], "w") as f:
         json.dump(state, f)
 elif a[0] == "ls":
-    label = a[a.index("--label") + 1] if "--label" in a else ""
     kids = state.get("kids", [])
-    if label == "ask=1":
-        kids = [k for k in kids if k.get("ask")]
     print(json.dumps({"terminals": kids}))
 elif a[0] == "run":
     print(json.dumps({"address": "t9"}))
@@ -148,20 +145,24 @@ class Parsing(Base):
         run = [c for c in self.calls() if c[0] == "run"][0]
         self.assertEqual(run[run.index("--") + 1], "codex")
 
-    def test_ask_defaults_to_sonnet(self):
-        r = self.run_cli("q1", "--ask", "why?")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        run = [c for c in self.calls() if c[0] == "run"][0]
-        self.assertIn("claude-sonnet-5-5", run)
-        self.assertIn("ask=1", run)
+    def test_removed_option_cannot_launch_a_helper(self):
+        for profile in ("default", "codex-only"):
+            if profile == "codex-only":
+                (self.home / profile).touch()
+            self.assertNotIn("--ask", self.run_cli("--help").stdout)
+            for args in (("q", "--ask", "why?"), ("sol", "q", "--ask", "why?"),
+                         ("sol", "q", "--ask")):
+                with self.subTest(profile=profile, args=args):
+                    self.assertNotEqual(self.run_cli(*args).returncode, 0)
+                    self.assertFalse(self.calls())
 
     def test_ls_empty(self):
         self.assertIn("no helpers", self.run_cli("ls").stdout)
 
 
 class Limits(Base):
-    def kid(self, n, ask=False):
-        return {"address": f"k{n}", "parent": "t1", "state": "live", "ask": ask}
+    def kid(self, n):
+        return {"address": f"k{n}", "parent": "t1", "state": "live"}
 
     def test_depth_limit(self):
         r = self.run_cli("haiku", "x", "task", me={"address": "t1", "labels": {"depth": "3"}})
@@ -175,11 +176,12 @@ class Limits(Base):
     def test_below_live_limit(self):
         self.assertEqual(self.run_cli("haiku", "x", "task", kids=[self.kid(i) for i in range(2)]).returncode, 0)
 
-    def test_ask_limit_separate(self):
-        asks = [self.kid(i, ask=True) for i in range(3)]
-        self.assertIn("question sessions", self.run_cli("q", "--ask", "why?", kids=asks).stderr)
-        # question sessions don't count against live helpers
-        self.assertEqual(self.run_cli("haiku", "x", "task", kids=asks).returncode, 0)
+    def test_one_live_helper_list(self):
+        result = self.run_cli("ls", kids=[self.kid(1), self.kid(2)])
+        self.assertIn("k1", result.stdout)
+        self.assertIn("k2", result.stdout)
+        self.assertEqual([c for c in self.calls() if c[0] == "ls"],
+                         [["ls", "--json", "--label", "delegate=1"]])
 
     def test_not_pricier_than_self(self):
         r = self.run_cli("opus", "x", "task", me={"address": "t1", "labels": {"model": "claude-sonnet-5-5"}})
@@ -375,18 +377,26 @@ class CodexOnly(Base):
             self.assertNotEqual(r.returncode, 0)
         self.assertFalse(self.calls())
 
-    def test_ask_and_review(self):
-        for args in (("x", "--ask", "question"), ("sol", "y", "review", "--read-only")):
-            r = self.run_cli(*args)
-            self.assertEqual(r.returncode, 0, r.stderr)
-            start, relay = self.runs()[-2:]
-            self.assertEqual(start[start.index("--")+1], "codex")
-            self.assertIn("gpt-6.2-sol", start)
-            self.assertIn("read-only", start)
-            self.assertNotIn("Claude", start[-1])
-            self.assertIn("read_only=1", start)
-            self.assertEqual("--ask" in args, "--ask" in relay)
+    def test_read_only_review(self):
+        r = self.run_cli("sol", "y", "review", "--read-only")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        start, relay = self.runs()
+        self.assertEqual(start[start.index("--")+1], "codex")
+        self.assertIn("gpt-6.2-sol", start)
+        self.assertIn("read-only", start)
+        self.assertNotIn("Claude", start[-1])
+        self.assertIn("read_only=1", start)
+        self.assertIn("DONE y", start[-1])
+        self.assertNotIn("--ask", relay)
         self.assertFalse((self.home / ".claude").exists())
+
+    def test_legacy_user_session_is_not_a_work_helper(self):
+        record = {"name": "t1-old", "parent": "t1", "cwd": str(self.cwd), "ask": True,
+                  "model": "gpt-6.2-sol", "session": {"kind": "codex", "session": self.sid}}
+        (self.home / "costs.jsonl").write_text(json.dumps(record))
+        self.assertIn("no dead helpers", self.run_cli("ls", "--dead").stdout)
+        self.assertIn("no journal entry", self.run_cli("revive", "old").stderr)
+        self.assertFalse(self.runs())
 
     def test_no_write_without_repo(self):
         self.assertNotEqual(self.run_cli("terra","test","write").returncode, 0)
@@ -434,24 +444,24 @@ class CodexOnly(Base):
         self.extra_env = {"CODEX_THREAD_ID": self.sid}
         me = {"address":"t2","title":"project | " + self.sid[:29] + "..."}
         kids = [{"agent":"codex","address":"t2","state":"live"}]
-        r = self.run_cli("q","--ask","question",me=me,kids=kids)
+        r = self.run_cli("sol","q","review","--read-only",me=me,kids=kids)
         self.assertEqual(r.returncode,0,r.stderr)
         start=self.runs()[0]
         self.assertEqual(start[start.index("--parent")+1],"t2")
         kids.append({"agent":"codex","address":"t3","state":"live"})
-        r = self.run_cli("q","--ask","question",me=me,kids=kids)
+        r = self.run_cli("sol","q","review","--read-only",me=me,kids=kids)
         self.assertIn("uniquely",r.stderr)
         self.assertEqual(len(self.runs()),2)
 
 
     def test_refuse_non_codex_parent(self):
-        r = self.run_cli("q", "--ask", "question", me={"address":"t1","status":{"app":"claude-code"}})
+        r = self.run_cli("sol", "q", "review", "--read-only", me={"address":"t1","status":{"app":"claude-code"}})
         self.assertIn("codex-only",r.stderr)
         self.assertFalse(self.runs())
 
     def test_no_relay_after_start_is_reported(self):
         path = self.home.parent / "fakebin/hc"
         path.write_text(FAKE_HC.replace('elif a[0] == "run":', 'elif "--outlive-parent" in a: sys.exit(1)\nelif a[0] == "run":'))
-        r = self.run_cli("q", "--ask", "question")
+        r = self.run_cli("sol", "q", "review", "--read-only")
         self.assertNotEqual(r.returncode,0)
         self.assertIn("running but relay failed", r.stderr)

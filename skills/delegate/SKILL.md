@@ -1,6 +1,6 @@
 ---
 name: delegate
-description: Hand a piece of the current work to another session (Claude or Codex, a fitting model) with hc-delegate when that is clearly cheaper or faster, and keep working without waiting; open a question session (hc-delegate --ask) for a person's question that needs code search or research. Use when the task has a separable piece — research, running and triaging tests, mechanical edits, a separate part of the code, docs — that a cheaper model will do as well, or when independent pieces can run in parallel. Not needed when everything is quick to do right here.
+description: Hand a piece of the current work to another session (Claude or Codex, a fitting model) with hc-delegate when that is clearly cheaper or faster, and keep working without waiting. Use when the task has a separable piece — research, running and triaging tests, mechanical edits, a separate part of the code, docs — that a cheaper model will do as well, or when independent pieces can run in parallel. Not needed when everything is quick to do right here.
 ---
 
 # Hand a piece of work to another session
@@ -13,10 +13,8 @@ as a message.
 
 - **To the person** — in the language of their message, every message (a Russian question gets a Russian answer, an
   English one an English answer). Retell helpers' reports to them in that language.
-- **Everything internal is English**: tasks for helpers, `hc-tell` messages (DONE, STUCK, ANSWER, TASK, TAKE, FIX),
+- **Everything internal is English**: tasks for helpers, `hc-tell` messages (DONE, STUCK, TAKE, FIX),
   code, comments, commit messages, UI text. It is also cheaper: Cyrillic text costs about 1.5–2× the tokens.
-- **Question sessions (`--ask`)**: pass the person's question verbatim; the session answers the person in the
-  question's language; its ANSWER/TASK messages to you are English.
 - **Files**: notes and plans written for the person — in their language; anything published — English.
 
 ## The main thing: you work alongside helpers, not instead of them
@@ -88,24 +86,6 @@ Codex executes precisely but works things out worse: give it the files, edge cas
   theirs to give. Codex asks once per repository whether to trust its hooks, and Claude asks once per new folder whether
   to trust it — the person decides those.
 
-## A person's question — in a separate session (`--ask`)
-
-People often ask questions in the middle of work. If the answer needs code search, reading docs or comparing
-technologies (more than 3–5 steps), open a separate session for it instead of answering yourself: searching bloats your
-context and makes every later step of yours more expensive. Answer yourself if you already know, the answer is one line,
-or it rests on the context of the current work that would take long to retell.
-
-    hc-delegate [<model>] <name> --ask "<the question verbatim> + 2–5 lines of context in English: project, files, what is known"
-
-- Model: `sonnet` by default (research, reasoning); `haiku` for a simple "where is it / what is it called". Codex is
-  worse for questions: slower and works things out worse.
-- The session answers the person in its own terminal, in the language of the question, and **stays open** — they
-  continue the conversation there and close it themselves. Don't kill it and don't wait for it: keep working. Tell the
-  person in one line where the answer is (`name`).
-- It sends you `ANSWER <name> | <gist>` — keep the gist if it concerns your work.
-- If they settle on a decision, it sends `TASK <name> | <what to do>`. That is a task agreed with the person: put it in
-  your plan and do it as their request (by the usual rules — your own items, helpers, checks).
-- At most 3 open question sessions; they don't count toward the 3 helpers. List: `hc-delegate ls`.
 - A helper's tab was closed or it vanished? `hc-delegate ls --dead` lists the lost ones; `hc-delegate revive <name>` resumes it with its context (same folder, name and parent).
 
 ## While it works
@@ -149,7 +129,7 @@ Accept by facts, not by reading code: run the tests, look at `git diff --stat` a
 full is the same expensive steps you got rid of; open only what failed or looks odd. If something is wrong — one message
 to the same helper (`hc-tell <name> "FIX: …"`), don't start a new one. Keep it open for rework or `STUCK`.
 
-After accepting a result, decide whether this task still needs the helper's context. Keep it open for a specific follow-up such as review fixes, CI failures, the next development step or user feedback. Reassess when that step ends. Only the user closes `--ask` sessions.
+After accepting a result, decide whether this task still needs the helper's context. Keep it open for a specific follow-up such as review fixes, CI failures, the next development step or user feedback. Reassess when that step ends.
 
 When no further work is planned for a helper, run `hc-delegate accept <full-name>` using the name from `hc-delegate ls`. This also applies to read-only and revived helpers. Wait for the turn to finish if needed. The command verifies removal and preserves Git work.
 

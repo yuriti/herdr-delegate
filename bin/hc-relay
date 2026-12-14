@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""hc-relay <helper> <parent> <name> [--ask] [--task <text>] [--parent-session <kind:id>]: started by hc-delegate next to every helper. No model, no tokens.
-   --ask: a question session the person talks to: no auto-reports (it reports ANSWER/TASK itself), journal only.
+"""hc-relay <helper> <parent> <name> [--task <text>] [--parent-session <kind:id>]: started by hc-delegate next to every helper. No model, no tokens.
 
 1. Auto-report. hc tells a parent when a helper exits, blocks or fails — not when it merely finishes a turn. If the
    helper ends a turn without reporting (hc-tell marks the sender with a `told_ms` label) and isn't waiting for helpers
@@ -69,7 +68,7 @@ def last_answer(info, ident):
     return text if len(text) <= LIMIT else text[: LIMIT - 1] + "…"
 
 
-def journal(info, ident, name, parent, auto_reports, ask=False, task_text=None, parent_session=None, ended=None, started=False):
+def journal(info, ident, name, parent, auto_reports, task_text=None, parent_session=None, ended=None, started=False):
     use = {} if started else (costlib.usage_of(ident) or {})
     labels = info.get("labels") or {}
     argv = info.get("argv") or []
@@ -92,7 +91,7 @@ def journal(info, ident, name, parent, auto_reports, ask=False, task_text=None, 
            "depth": labels.get("depth"), "cwd": info.get("cwd"), "task": " ".join(task.split())[:300], "wall_s": wall,
            "turns": use.get("turns"), "tokens": use.get("total"), "uncached": use.get("uncached"),
            "cost_usd": use.get("cost_usd"), "auto_reports": auto_reports, "flags": flags, "session": ident,
-           "ask": bool(ask), "read_only": labels.get("read_only") == "1", "parent_session": parent_session}
+           "read_only": labels.get("read_only") == "1", "parent_session": parent_session}
     if started:
         rec["event"] = "started"
     else:
@@ -103,17 +102,17 @@ def journal(info, ident, name, parent, auto_reports, ask=False, task_text=None, 
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
-def main(helper, parent, name, ask=False, task_text=None, parent_session=None):
+def main(helper, parent, name, task_text=None, parent_session=None):
     info = hc_json("get", helper) or {"address": helper}
     st = {"info": info, "ident": None, "ended": "relay-terminated"}
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))      # a killed relay still writes the final line
     try:
-        watch(helper, parent, name, ask, task_text, parent_session, st)
+        watch(helper, parent, name, task_text, parent_session, st)
     finally:
-        journal(st["info"], st["ident"], name, parent, st.get("auto_reports", 0), ask, task_text, parent_session, st["ended"])
+        journal(st["info"], st["ident"], name, parent, st.get("auto_reports", 0), task_text, parent_session, st["ended"])
 
 
-def watch(helper, parent, name, ask, task_text, parent_session, st):
+def watch(helper, parent, name, task_text, parent_session, st):
     info = st["info"]
     ident = None
     auto_reports = 0
@@ -135,7 +134,7 @@ def watch(helper, parent, name, ask, task_text, parent_session, st):
                     if ident:
                         sid = ident.get("session") or ident.get("prefix")
                         subprocess.run(["hc", "label", helper, f"session={ident['kind']}:{sid}"], capture_output=True)
-                        journal(fresh, ident, name, parent, 0, ask, task_text, parent_session, started=True)
+                        journal(fresh, ident, name, parent, 0, task_text, parent_session, started=True)
             state = None
             etype = p.get("type")
             ended = etype in ("finished", "removed", "lost") or any(
@@ -155,7 +154,7 @@ def watch(helper, parent, name, ask, task_text, parent_session, st):
                 told = int((now.get("labels") or {}).get("told_ms") or 0)
                 kids = (hc_json("ls", "--label", "delegate=1") or {}).get("terminals", [])
                 waiting = any(t.get("parent") == helper and t.get("state") == "live" for t in kids)
-                if told < working_since and not waiting and not ask:     # it ended its turn to wait for its own helpers: not a report
+                if told < working_since and not waiting:     # it ended its turn to wait for its own helpers: not a report
                     subprocess.run(["hc", "send", parent, f"AUTO-REPORT {name}: {last_answer(now or info, ident)}"],
                                    capture_output=True)
                     auto_reports += 1
@@ -178,9 +177,7 @@ if __name__ == "__main__":
                 sys.exit(2)
             opts[flag] = argv[i + 1]
             argv = argv[:i] + argv[i + 2:]
-    ask = "--ask" in argv
-    args = [a for a in argv if a != "--ask"]
-    if len(args) != 3:
+    if len(argv) != 3:
         print(__doc__.strip())
         sys.exit(2)
-    main(*args, ask=ask, task_text=opts.get("--task"), parent_session=opts.get("--parent-session"))
+    main(*argv, task_text=opts.get("--task"), parent_session=opts.get("--parent-session"))

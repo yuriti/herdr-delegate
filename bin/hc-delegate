@@ -2,8 +2,6 @@
 """hc-delegate: start a helper session (Codex or Claude) for a piece of your work, within safe limits.
 
   hc-delegate <model> <name> "<task>" [--effort low|medium|high]
-  hc-delegate <model> <name> --ask "<question>" [--effort …]
-                                       a question session the person talks to in its own terminal (default: sonnet)
   hc-delegate ls                       your helpers and their status
   hc-delegate ls --dead                recent helpers that are no longer live (journal), with a revive hint
   hc-delegate accept <full-name>       close a helper when no follow-up remains (keeps Git work)
@@ -12,15 +10,9 @@
                                        its folder, same name and labels, a new hc-relay. --parent attaches it to another
                                        (new) parent terminal; --session picks the exact journal entry.
 
---ask: for a person's question that needs code search, docs or comparing technologies (more than a few steps).
-The session answers the person in its own terminal and stays open: the person continues there and closes it.
-It tells you "ANSWER <name> | <gist>" when the first answer is ready and "TASK <name> | <what to do>" when the person
-and it settle on work for you. Don't kill it yourself. Read-only unless the person asks. Up to MAX_ASK live ones,
-not counted in MAX_LIVE.
-
 Models (defaults; change them in config.json): luna terra sol astra (Codex), haiku sonnet opus fable (Claude). A helper may not be pricier than the session that
 starts it (its model comes from its `model` label; a session without one — the person's own — may start any).
-Limits (defaults 3/3/3, configurable): depth <= MAX_DEPTH, at most MAX_LIVE live helpers per session, the helper works in the current project folder.
+Limits (defaults 3/3, configurable): depth <= MAX_DEPTH, at most MAX_LIVE live helpers per session, the helper works in the current project folder.
 The task gets a standard ending with the caller's real address, so the helper reports back with hc-tell.
 Safe to allow in Codex rules (prefix_rule ["hc-delegate"]): accept closes only your own completed work helpers.
 Each helper gets a tokenless hc-relay: if it ends a turn without hc-tell, its last answer is sent to you as AUTO-REPORT;
@@ -42,7 +34,7 @@ from delegate_mode import CODEX_ONLY, current_address, trust_args
 EFFORTS = ("low", "medium", "high")
 
 # Defaults; override in $HC_DELEGATE_HOME/config.json (default ~/.config/herdr-delegate/config.json), see config.example.json.
-DEFAULT_LIMITS = {"max_depth": 3, "max_live": 3, "max_ask": 3}
+DEFAULT_LIMITS = {"max_depth": 3, "max_live": 3}
 # alias: (runner, model id, price rank — higher is pricier)
 DEFAULT_MODELS = {
     "luna": ("codex", "gpt-6-luna", 1),
@@ -87,14 +79,13 @@ if CODEX_ONLY:
     MODELS = {alias: spec for alias, spec in MODELS.items() if spec[0] == "codex"}
     __doc__ = """hc-delegate (codex-only)
   hc-delegate <model> <name> "<task>" [--effort low|medium|high] [--read-only]
-  hc-delegate [<model>] <name> --ask "<question>"   (read-only, default sol)
   hc-delegate ls [--dead]
   hc-delegate accept <full-name>       close a helper when no follow-up remains (keeps Git work)
   hc-delegate revive <name> [--session <id>] [--parent <terminal>]
   hc-delegate worktree <name>          prepare a managed checkout without starting a helper
   hc-delegate cleanup [--apply]        preview or remove merged, clean, pushed worktrees
 Write tasks start in a new Git worktree from HEAD. Models: """ + ", ".join(MODELS)
-MAX_DEPTH, MAX_LIVE, MAX_ASK = LIMITS["max_depth"], LIMITS["max_live"], LIMITS["max_ask"]
+MAX_DEPTH, MAX_LIVE = LIMITS["max_depth"], LIMITS["max_live"]
 RANK_BY_ID = {mid: rank for _, mid, rank in MODELS.values()}
 
 
@@ -202,12 +193,9 @@ def inherit_trust(folder):
     return True
 
 
-def live_children(addr, ask=False):
-    """Live helpers started with hc-delegate (other children don't count); ask=True: question sessions only."""
-    # `hc ls --json` omits labels, so ask the core which helpers carry ask=1.
-    asks = {t["address"] for t in hc("ls", "--label", "ask=1").get("terminals", [])}
+def live_children(addr):
     return [t for t in hc("ls", "--label", "delegate=1").get("terminals", [])
-            if t.get("parent") == addr and t.get("state") == "live" and (t["address"] in asks) == ask]
+            if t.get("parent") == addr and t.get("state") == "live"]
 
 
 def session_of(info):
@@ -220,10 +208,10 @@ def session_of(info):
     return f"{ident['kind']}:{ident.get('session') or ident.get('prefix')}" if ident else None
 
 
-def start_relay(helper, parent, name, ask, parent_session, task=None):
+def start_relay(helper, parent, name, parent_session, task=None):
     # A model may end its turn without reporting: a tokenless relay sends its last answer then. It ends with the helper.
     relay = os.path.join(os.path.dirname(os.path.realpath(__file__)), "hc-relay")
-    extra = [*(["--ask"] if ask else []), *(["--task", task] if task is not None else []),
+    extra = [*(["--task", task] if task is not None else []),
              *(["--parent-session", parent_session] if parent_session else [])]
     result = subprocess.run(["hc", "run", "--bg", "--rm", "--no-notify", "--outlive-parent", "--name", f"{name[:29]}-r", "--parent", helper,
                     "--", sys.executable, relay, helper, parent, name, *extra], capture_output=True, text=True)
@@ -243,7 +231,7 @@ def journal_records():
             r = json.loads(l)
         except ValueError:
             continue
-        if isinstance(r, dict) and r.get("name"):
+        if isinstance(r, dict) and r.get("name") and not r.get("ask"):
             recs.append(r)
     return recs
 
@@ -272,13 +260,10 @@ def cmd_ls(dead=False):
     if dead:
         return cmd_ls_dead(info)
     kids = live_children(info["address"])
-    asks = live_children(info["address"], ask=True)
-    kids += asks
     if not kids:
         print("no helpers")
     for t in kids:
-        kind = "  (question session: the person closes it)" if t in asks else ""
-        print(f"{t.get('name') or t['address']}  {t['address']}  {t.get('status') or '-'}  turn {t.get('turn')}{kind}")
+        print(f"{t.get('name') or t['address']}  {t['address']}  {t.get('status') or '-'}  turn {t.get('turn')}")
 
 
 def cmd_accept(name):
@@ -295,7 +280,7 @@ def cmd_accept(name):
             or info.get("address") != addr or labels.get("delegate") != "1"):
         fail("not your delegated helper")
     if labels.get("ask") == "1":
-        fail("the person closes question sessions")
+        fail("cannot close a legacy user session")
     if any(t.get("parent") == addr and t.get("state") == "live"
            and t.get("name") != f"{name[:29]}-r" for t in terminals):
         fail("helper still has live child sessions")
@@ -374,12 +359,9 @@ def cmd_revive(name, new_parent=None, session=None):
     if depth > MAX_DEPTH:
         fail(f"depth limit: {full} was at depth {depth}, the limit is {MAX_DEPTH}")
     parent = new_parent or addr
-    ask = bool(entry.get("ask"))
-    if ask and len(live_children(parent, ask=True)) >= MAX_ASK:
-        fail(f"{parent} already has {MAX_ASK} question sessions open; ask the person to close one first")
-    if not ask and len(live_children(parent)) >= MAX_LIVE:
+    if len(live_children(parent)) >= MAX_LIVE:
         fail(f"{parent} already has {MAX_LIVE} live helpers; wait for one or close one that needs no follow-up (hc-delegate accept <full-name>)")
-    read_only = CODEX_ONLY and (ask or entry.get("read_only"))
+    read_only = CODEX_ONLY and entry.get("read_only")
     if kind == "codex":
         if CODEX_ONLY:
             import agent_usage
@@ -396,16 +378,16 @@ def cmd_revive(name, new_parent=None, session=None):
     else:
         argv = ["claude", "--resume", sid, "--model", model, "--effort", effort, "--permission-mode", "auto"]
     out = hc("run", "--bg", "--name", full, "--label", f"model={model}", "--label", f"depth={depth}",
-             "--label", "delegate=1", "--label", f"effort={effort}", *(["--label", "ask=1"] if ask else []),
+             "--label", "delegate=1", "--label", f"effort={effort}",
              *(["--label", "read_only=1"] if read_only else []),
              *(["--parent", parent] if new_parent or CODEX_ONLY else []), "--cwd", cwd, "--", *argv)
     pinfo = hc("get", new_parent) if new_parent else info
-    start_relay(out["address"], parent, full, ask, session_of(pinfo) if pinfo else None, task=entry.get("task") or "")
+    start_relay(out["address"], parent, full, session_of(pinfo) if pinfo else None, task=entry.get("task") or "")
     print(f"revived {full} ({out.get('address')}): {kind} session {sid}, {model} {effort}, in {cwd}, parent {parent}. "
           f"It continues with its context; talk to it: hc-tell {name} \"...\"")
 
 
-def cmd_start(alias, name, task, effort, ask=False, read_only=False):
+def cmd_start(alias, name, task, effort, read_only=False):
     if alias not in MODELS:
         fail(f"unknown model {alias}; use one of: {' '.join(MODELS)}")
     runner, model, rank = MODELS[alias]
@@ -422,24 +404,19 @@ def cmd_start(alias, name, task, effort, ask=False, read_only=False):
     my_model = labels.get("model")
     if my_model and rank > RANK_BY_ID.get(my_model, 0):
         fail(f"{alias} is pricier than your own model ({my_model}); pick a cheaper one or do it yourself")
-    if ask and len(live_children(addr, ask=True)) >= MAX_ASK:
-        fail(f"you already have {MAX_ASK} question sessions open; ask the person to close one, or answer yourself")
-    if not ask and len(live_children(addr)) >= MAX_LIVE:
+    if len(live_children(addr)) >= MAX_LIVE:
         fail(f"you already have {MAX_LIVE} live helpers; wait for one or close one that needs no follow-up (hc-delegate accept <full-name>)")
     full = f"{addr}-{name}"[:32]
     cwd = project_root()
     if CODEX_ONLY:
-        read_only = ask or read_only
         if not read_only:
             cwd = create_worktree(full)
         ending = (
             f"\n\n---\nYou are Codex helper {full} of {addr}. Stay in {cwd}. "
             "Other sessions may be working in parallel. Do not start additional sessions or undo others' changes. "
             + ("Read only. Do not change files. " if read_only else "Use the prepared worktree. Do not create another one. ")
-            + ("Answer the person here in their language. Stay open. Send a concise ANSWER to the parent. "
-               "Only send TASK for a follow-up the person agreed to. " if ask else
-               "Report the branch, worktree, changes, tests and remaining issues. ")
-            + f'Use hc-tell parent "{"ANSWER" if ask else "DONE"} {name} | <summary>" or hc-tell parent "STUCK {name} | <reason>". '
+            + "Report the branch, worktree, changes, tests and remaining issues. "
+            + f'Use hc-tell parent "DONE {name} | <summary>" or hc-tell parent "STUCK {name} | <reason>". '
             "If delivery fails, include the report in your final answer."
         )
     else:
@@ -450,17 +427,6 @@ def cmd_start(alias, name, task, effort, ask=False, read_only=False):
             + f"Write everything internal in English. Send the result as one line: hc-tell parent \"DONE {name} | <result or path to a file with it> | <notes, up to 15 words>\". "
             f"If stuck: hc-tell parent \"STUCK {name} | <what blocks you>\"."
         )
-        if ask:
-            ending = (
-                f"\n\n---\nThis is the person's question, not a task. You are a question session (name {full}) opened by session {addr}. "
-                "The person talks to you right in this terminal: answer them here, in the language of their question, briefly and to the point; "
-                "search code and docs as much as needed. Don't change files or run anything with side effects unless the person asks directly. "
-                "Don't use Task/Agent subagents or hc-delegate. "
-                f"When your first answer is ready, send once: hc-tell parent \"ANSWER {name} | <the gist in one line, English>\". "
-                f"If you and the person settle on something the main session should do and they agree, send "
-                f"hc-tell parent \"TASK {name} | <what to do; decisions made; files and links — in English>\" (self-contained: the main "
-                "session doesn't see your conversation), and tell the person the task was sent. Don't close the session: the person closes it."
-            )
     if runner == "codex":
         argv = ["codex", "--no-daemon", *trust_args(info, cwd), "-m", model, "-c", f'model_reasoning_effort="{effort}"',
                 *(["--sandbox", "read-only"] if read_only else ["--approve-for-me"]), *(["--"] if CODEX_ONLY else []), task + ending]
@@ -468,14 +434,10 @@ def cmd_start(alias, name, task, effort, ask=False, read_only=False):
         argv = ["claude", "--model", model, "--effort", effort, "--permission-mode", "auto", task + ending]
         inherit_trust(project_root())
     out = hc("run", "--bg", "--name", full, "--label", f"model={model}", "--label", f"depth={depth + 1}",
-             "--label", "delegate=1", "--label", f"effort={effort}", *(["--label", "ask=1"] if ask else []),
+             "--label", "delegate=1", "--label", f"effort={effort}",
              *(["--label", "read_only=1"] if read_only else []),
              *(["--parent", addr] if CODEX_ONLY else []), "--cwd", cwd, "--", *argv)
-    start_relay(out["address"], addr, full, ask, session_of(info), task=None)
-    if ask:
-        print(f"opened question session {full} ({out.get('address')}): {model} {effort}. Tell the person to continue there. "
-              f"It sends ANSWER/TASK with hc-tell. Don't kill it: the person closes it.")
-        return
+    start_relay(out["address"], addr, full, session_of(info), task=None)
     print(f"started {full} ({out.get('address')}): {model} {effort}, depth {depth + 1}. "
           f"It reports with hc-tell; keep working. Talk to it: hc-tell {name} \"...\". When no follow-up remains, close with: hc-delegate accept {full}")
 
@@ -519,15 +481,10 @@ def main(argv):
     read_only = CODEX_ONLY and "--read-only" in argv
     if read_only:
         argv.remove("--read-only")
-    ask = "--ask" in argv
-    if ask:
-        argv = [a for a in argv if a != "--ask"]
-        if len(argv) == 2:                      # hc-delegate <name> --ask "<question>": sonnet by default
-            argv = ["sol" if CODEX_ONLY else "sonnet", *argv]
-    if len(argv) != 3 or argv[0] in ("-h", "--help"):
+    if len(argv) != 3 or re.fullmatch(r"--[a-z][a-z-]*", argv[2]) or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         sys.exit(0 if argv[:1] in (["-h"], ["--help"]) else 2)
-    cmd_start(argv[0], argv[1], argv[2], effort, ask, read_only)
+    cmd_start(argv[0], argv[1], argv[2], effort, read_only)
 
 
 if __name__ == "__main__":
