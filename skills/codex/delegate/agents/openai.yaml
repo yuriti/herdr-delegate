@@ -1,0 +1,4 @@
+interface:
+  display_name: "Delegate"
+  short_description: "Assign independent tasks to Codex sessions in Herdr"
+  default_prompt: "Use $delegate to assign an independent task in Herdr."

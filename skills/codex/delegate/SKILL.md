@@ -1,47 +1,49 @@
 ---
 name: delegate
-description: Делегирование независимых задач отдельным сессиям Codex в Herdr через hc-delegate. Используй для параллельной реализации, независимого ревью, исследования или отдельного вопроса, когда делегирование разрешено.
+description: Delegate independent work to separate Codex sessions in Herdr via hc-delegate. Use for authorized parallel implementation, independent review, research or a separate user question.
 ---
 
-# Делегирование в Herdr
+# Delegate
 
-Оставь себе интеграцию и связанную часть задачи. Выдели помощнику конкретный результат, границы файлов и проверку. Не запускай помощника ради пары команд или ожидания CI. Не передавай полномочия на публикацию, push или внешние действия без разрешения пользователя.
+Use the language of the user's request for questions, updates and all user-facing results, including report headings and templates, unless the user explicitly requests another language. For a command alone, use the conversation language. Preserve literal commands, identifiers and required machine-readable labels.
 
-## Выбор модели
+Keep integration and tightly coupled work in the parent session. Give each helper a specific deliverable, file boundaries and a verification step. Avoid spawning a helper for a couple of commands or waiting for CI. Do not delegate publication, push or external actions without user authorization.
 
-Для простых задач сначала выбирай `luna`. При каждом новом запуске явно передавай модель и `--effort`, в том числе для `--ask`. Явный выбор пользователя имеет приоритет. Доступные модели смотри в `hc-delegate --help`.
+## Model selection
 
-| Задача | Модель | --effort |
+Prefer `luna` for simple tasks. Specify the model and `--effort` on every new launch, including `--ask`. Honor the user's explicit choice. Check available aliases with `hc-delegate --help`.
+
+| Task | Model | --effort |
 |---|---|---|
-| Поиск по коду | luna | low |
-| Механические изменения | luna | medium |
-| Написание тестов | luna | medium |
-| Визуальная проверка | terra | medium |
-| Реализация функциональности | sol | medium |
-| Сложное ревью | sol | high |
-| Архитектурный анализ | astra | high |
+| Code search | luna | low |
+| Mechanical edits | luna | medium |
+| Writing tests | luna | medium |
+| Visual checks | terra | medium |
+| Feature implementation | sol | medium |
+| Complex review | sol | high |
+| Architecture analysis | astra | high |
 
-Если помощник реализует функциональность вместе с тестами, выбирай модель по основной задаче.
+For features with accompanying tests, choose by the main task.
 
-## Запуск
+## Launch
 
-Выполняй команды из нужного Git-репозитория внутри Herdr. Сначала проверь `hc-delegate ls`. Если Herdr недоступен или родитель не определён, продолжай самостоятельно. При ошибке запуска проверь список сессий и worktree перед повтором.
+Run commands in the intended Git repository inside Herdr. Check `hc-delegate ls` first. If Herdr or the parent session is unavailable, continue independently. After a launch error, inspect sessions and worktrees before retrying.
 
-- Изменения — `hc-delegate sol parser "Исправь разбор дат в src/parser и добавь тесты. Остальные файлы не меняй." --effort medium`. CLI создаёт ветку и отдельный worktree от текущего HEAD. Незакоммиченные правки родителя туда не попадают. Второй worktree не нужен.
-- Анализ без правок — `hc-delegate luna lookup "Найди места задания таймаутов и укажи файлы и строки." --effort low --read-only`. Для проверки чужой ветки запускай из её worktree.
-- Отдельный диалог пользователя — `hc-delegate sol question --ask "Вопрос пользователя" --effort medium`. Передай вопрос дословно. Диалог закрывает пользователь.
-- Вне Git используй только чтение. Не подменяй неудавшуюся изоляцию записью в основной каталог.
+- Edits — `hc-delegate sol parser "Fix date parsing in src/parser and add tests. Leave other files untouched." --effort medium`. The CLI creates a branch and worktree from the current HEAD. Uncommitted parent changes are excluded. Do not create a second worktree.
+- Read-only analysis — `hc-delegate luna lookup "Locate timeout settings and report files and lines." --effort low --read-only`. Review another branch from its worktree.
+- Separate user conversation — `hc-delegate sol question --ask "User question" --effort medium`. Pass the original question verbatim. The user closes this session.
+- Outside Git, use read-only mode. If isolation fails, never fall back to writing in the main checkout.
 
-## Сопровождение
+## Coordination
 
-Продолжай свою работу параллельно. Для уточнений используй `hc-tell <имя> "сообщение"`. Помощник сообщает результат через `hc-tell parent "DONE <имя> | результат"` или блокировку через `STUCK`. Вопросы возвращают `ANSWER` и согласованные `TASK`. Помощник не запускает новые сессии.
+Continue your own work in parallel. Use `hc-tell <name> "message"` for clarification. Helpers report via `hc-tell parent "DONE <name> | result"` or `STUCK`. Question sessions return `ANSWER` and agreed `TASK` messages. Helpers must not launch more sessions. Tell helpers the original request language for user-facing results.
 
-Проверь изменения и тесты в указанном worktree. При приёмке запиши в рабочую заметку ветку, путь, коммит или PR и статус публикации. Следуй правилам репозитория об уборке веток. Не удаляй незапушенную работу.
+Check changes and tests in the assigned worktree. On acceptance record branch, path, commit or PR and publication status in the work note. Follow repository cleanup rules. Keep unpushed work. Inspect token use with `hc-cost tree` and `hc-cost log`. Report delegated work and what you verified yourself.
 
-Для потерянного помощника проверь `hc-delegate ls --dead`, затем `hc-delegate revive <полное-имя>`. Расход токенов смотри в `hc-cost tree` и `hc-cost log`. В ответе пользователю укажи, что делегировал и что проверил сам.
+For a lost helper, check `hc-delegate ls --dead`, then run `hc-delegate revive <full-name>`.
 
-## Уборка
+## Cleanup
 
-Для собственной задачи с новой веткой можно создать управляемый каталог командой `hc-delegate worktree <имя>`. Работай в выведенном пути. Помощник с правом записи уже получает такой каталог.
+For your own task on a new branch, `hc-delegate worktree <name>` creates a managed checkout. Work in the printed path. Writable helpers already receive one.
 
-`hc-delegate cleanup` показывает кандидатов и причины пропуска. После подтверждённого слияния, до удаления удалённой ветки или очистки ссылок, запусти `hc-delegate cleanup --apply` из другого каталога. Не обходи остановку при пропавшем upstream. Для сохранения каталога используй `git worktree lock <путь>`.
+`hc-delegate cleanup` previews candidates and skip reasons. After confirming the merge, run `hc-delegate cleanup --apply` from another directory before remote branch deletion or reference pruning. Respect missing-upstream stops. Use `git worktree lock <path>` to retain a checkout.
