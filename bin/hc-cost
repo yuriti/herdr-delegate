@@ -15,6 +15,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import costlib  # noqa: E402
+from delegate_mode import CODEX_ONLY, current_address
+
+if CODEX_ONLY:
+    __doc__ = "hc-cost tree [terminal] | hc-cost log [--flagged] [-n N]   Codex usage"
 
 
 def money(v):
@@ -55,6 +59,9 @@ def cmd_tree(root):
         use = use or {}
         print(f"{label:34} {str(use.get('model') or '—')[:20]:20} {num(use.get('turns')):>5} {num(use.get('total')):>11} "
               f"{num(use.get('uncached')):>10} {money(use.get('cost_usd')):>7}  {info.get('state')}")
+    if CODEX_ONLY:
+        print(f"\nCodex {num(total_codex)} tokens without cache")
+        return
     print(f"\nClaude ≈ {money(total_usd)} at API prices; Codex {num(total_codex)} tokens without cache")
 
 
@@ -64,6 +71,8 @@ def cmd_log(flagged, n):
     except OSError:
         recs = []
     recs = [r for r in recs if r.get("event") != "started"]
+    if CODEX_ONLY:
+        recs = [r for r in recs if (r.get("session") or {}).get("kind") == "codex"]
     if flagged:
         recs = [r for r in recs if r.get("flags")]
     for r in recs[-n:]:
@@ -79,7 +88,7 @@ def main(argv):
         print(__doc__.strip())
         return
     if argv[0] == "tree":
-        root = argv[1] if len(argv) > 1 else os.environ.get("HC_TERMINAL_ID")
+        root = argv[1] if len(argv) > 1 else current_address()
         if not root:
             sys.exit("hc-cost: give a terminal or run inside Herdr")
         return cmd_tree(root)

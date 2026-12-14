@@ -7,6 +7,10 @@ BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
 CLAUDE_SKILLS="${CLAUDE_SKILLS:-$HOME/.claude/skills}"
 AGENTS_SKILLS="${AGENTS_SKILLS:-$HOME/.agents/skills}"
 status=0
+PROFILE="${HC_DELEGATE_HOME:-$HOME/.config/herdr-delegate}"
+if [ "${1:-}" = "--codex-only" ]; then
+  mkdir -p "$PROFILE" && touch "$PROFILE/codex-only" || exit 1
+fi
 
 link() {  # link <source> <target>
   src="$1"; dst="$2"
@@ -26,9 +30,17 @@ for f in "$ROOT"/bin/*; do
   case "$f" in *.py|*__pycache__*) [ "$(basename "$f")" = "costlib.py" ] || [ "$(basename "$f")" = "agent_usage.py" ] || continue ;; esac
   link "$f" "$BIN_DIR/$(basename "$f")"
 done
-link "$ROOT/skills/delegate" "$CLAUDE_SKILLS/delegate"
-link "$ROOT/skills/delegate" "$AGENTS_SKILLS/delegate"
+if [ -e "$PROFILE/codex-only" ]; then
+  link "$ROOT/skills/codex/delegate" "$AGENTS_SKILLS/delegate"
+else
+  link "$ROOT/skills/delegate" "$CLAUDE_SKILLS/delegate"
+  link "$ROOT/skills/delegate" "$AGENTS_SKILLS/delegate"
+fi
 
 case ":$PATH:" in *":$BIN_DIR:"*) ;; *) echo "NOTE: $BIN_DIR is not on your PATH; add it to your shell profile." ;; esac
-echo "Optional: mkdir -p ~/.config/herdr-delegate && cp \"$ROOT/config.example.json\" ~/.config/herdr-delegate/config.json"
+if [ ! -e "$PROFILE/config.json" ]; then
+  example=config.example.json
+  if [ -e "$PROFILE/codex-only" ]; then example=config.codex-only.example.json; fi
+  echo "Optional model overrides: copy $ROOT/$example to $PROFILE/config.json"
+fi
 exit $status

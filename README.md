@@ -20,6 +20,27 @@ A set of command-line tools plus one skill (`delegate`) for Claude Code and Code
 - `claude` and/or `codex` CLIs for the models you configure
 - macOS or Linux (tested on macOS)
 
+## Codex-only profile
+
+Run `./install.sh --codex-only` to install the Codex skill in the Agents skill
+directory and enable a local `codex-only` marker in `$HC_DELEGATE_HOME`
+(default `~/.config/herdr-delegate`). The marker filters the runner independently
+of model configuration. Optionally use `config.codex-only.example.json` as
+`config.json`. Include the terminal session ID in the Codex title so the CLI
+can resolve the live parent when the daemon inherited another terminal ID.
+
+- `hc-delegate sol parser "Implement the parser"` creates a worktree at
+  `.claude/worktrees/<parent>-parser` on branch `delegate/<parent>-parser`
+  from the caller's committed HEAD. Existing paths and branches are preserved.
+- `hc-delegate terra review "Review the parser" --read-only` uses the caller's
+  checkout in the read-only sandbox. `hc-delegate q --ask "How does it work?"`
+  does the same with Sol in an interactive question session.
+- The journal stays intact. Only Codex entries can be revived. Token reports
+  filter other providers. A failed launch can leave its prepared checkout in
+  place. Check the printed path and `hc-delegate ls` before retrying.
+
+To return to the mixed profile, move the marker aside and rerun the regular installer.
+
 ## Install
 
 ```sh
@@ -122,3 +143,34 @@ Before every commit run `scripts/check-private.sh`: it fails if the tree contain
 ## License
 
 [MIT](LICENSE). Herdr is Apache-2.0 and is not redistributed here.
+
+### Managed worktree cleanup
+
+In the Codex-only profile, new write helpers and `hc-delegate worktree <name>`
+register each newly created checkout with a matching ID inside its private Git
+directory. Existing worktrees stay unmanaged. Use `hc-delegate cleanup` for a
+preview and `hc-delegate cleanup --apply` to remove eligible local checkouts and
+branches. To keep one, use `git worktree lock <path>`.
+
+A checkout needs new commits, a clean status and a matching upstream with no
+unpushed changes. The local remote-tracking target must contain HEAD, or CI
+Watch must confirm a merged PR/MR for that repository, branch and exact source
+commit. Set `cleanup_targets` in config.json to override the defaults
+`["main", "master", "integration"]`. No fetch or remote branch deletion takes
+place. Run cleanup before pruning upstream refs. Missing upstreams, live Herdr
+terminals, installed links and unknown ignored files block removal. Ignored
+dependency directories and common caches can be removed with the checkout.
+
+On macOS, `python3 scripts/install-cleanup.py` installs an optional per-user
+LaunchAgent that checks every five minutes. Successful removals are recorded in
+`$HC_DELEGATE_HOME/cleanup.jsonl`. Stop the timer with
+`launchctl bootout gui/$(id -u)/local.herdr.delegate-cleanup` and move
+`~/Library/LaunchAgents/local.herdr.delegate-cleanup.plist` aside to disable it
+on the next login.
+
+Codex-only starts and resumes use a per-process project trust override only for
+linked checkouts in the same repository's `.claude/worktrees`. The main checkout
+or the parent's checkout must be explicitly trusted in Codex's user config.
+An explicit untrusted entry takes precedence. This requires Python 3.11+ for
+TOML parsing. If trust cannot be verified, Codex handles the prompt normally.
+The override leaves the user's file, sandbox and hook approval settings intact.

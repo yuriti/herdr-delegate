@@ -14,7 +14,12 @@ import os
 import subprocess
 import sys
 
-AGENTS = ("claude-code", "codex")
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from delegate_mode import CODEX_ONLY, current_address
+
+AGENTS = ("codex",) if CODEX_ONLY else ("claude-code", "codex")
+if CODEX_ONLY:
+    __doc__ = "hc-tell parent|<helper> <message>   Send to a related Codex session."
 
 
 def fail(msg, code=2):
@@ -34,7 +39,7 @@ def main(argv):
         print(__doc__.strip())
         sys.exit(0 if argv[:1] in (["-h"], ["--help"]) else 2)
     to, text = argv
-    me = os.environ.get("HC_TERMINAL_ID")
+    me = current_address()
     if not me:
         fail("run this inside a Herdr terminal (HC_TERMINAL_ID is not set)")
     live = {t["address"]: t for t in terminals() if t.get("state") == "live"}

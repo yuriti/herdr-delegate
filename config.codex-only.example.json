@@ -1,0 +1,9 @@
+{
+  "limits": {"max_depth": 3, "max_live": 3, "max_ask": 3},
+  "models": {
+    "luna":  {"runner": "codex", "model": "gpt-6-luna", "rank": 1},
+    "terra": {"runner": "codex", "model": "gpt-6.1-terra", "rank": 2},
+    "sol":   {"runner": "codex", "model": "gpt-6.2-sol", "rank": 3},
+    "astra": {"runner": "codex", "model": "gpt-6.3-astra", "rank": 4}
+  }
+}

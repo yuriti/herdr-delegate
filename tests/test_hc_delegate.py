@@ -52,7 +52,11 @@ class Base(unittest.TestCase):
         env = dict(os.environ, PATH=f"{self.tmp.name}/fakebin:{os.environ['PATH']}", HC_TERMINAL_ID="t1",
                    HC_DELEGATE_HOME=str(self.home), FAKE_HC_STATE=f"{self.tmp.name}/state.json", FAKE_HC_LOG=str(self.log),
                    HC_DELEGATE_CLAUDE_JSON=str(self.claude_json))
-        return subprocess.run([sys.executable, str(BIN / "hc-delegate"), *args], capture_output=True, text=True, env=env)
+        env.pop("CODEX_THREAD_ID", None)
+        env.pop("CODEX_SESSION_ID", None)
+        env.update(getattr(self, "extra_env", {}))
+        return subprocess.run([sys.executable, str(BIN / "hc-delegate"), *args], capture_output=True, text=True,
+                              cwd=getattr(self, "cwd", None), env=env)
 
     def calls(self):
         return [json.loads(l) for l in self.log.read_text().splitlines()] if self.log.exists() else []
@@ -305,3 +309,102 @@ class Trust(Base):
     def test_missing_config_is_fine(self):
         self.assertEqual(self.start_in(self.child).returncode, 0)
         self.assertFalse(self.claude_json.exists())
+
+
+class CodexOnly(Base):
+    sid = "019abcde-1111-2222-3333-444444444444"
+
+    def setUp(self):
+        super().setUp()
+        (self.home / "codex-only").touch()
+        self.cwd = self.home
+
+    def runs(self):
+        return [c for c in self.calls() if c[0] == "run"]
+
+    def test_denies_other_runner_even_with_damaged_config(self):
+        for config in ("{", {"models":{"sol":{"runner":"claude","model":"test","rank":1}}}):
+            r = self.run_cli("sol" if isinstance(config, dict) else "haiku", "x", "test", config=config)
+            self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(self.calls())
+
+    def test_ask_and_review(self):
+        for args in (("x", "--ask", "question"), ("sol", "y", "review", "--read-only")):
+            r = self.run_cli(*args)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            start, relay = self.runs()[-2:]
+            self.assertEqual(start[start.index("--")+1], "codex")
+            self.assertIn("gpt-6.2-sol", start)
+            self.assertIn("read-only", start)
+            self.assertNotIn("Claude", start[-1])
+            self.assertIn("read_only=1", start)
+            self.assertEqual("--ask" in args, "--ask" in relay)
+        self.assertFalse((self.home / ".claude").exists())
+
+    def test_no_write_without_repo(self):
+        self.assertNotEqual(self.run_cli("terra","test","write").returncode, 0)
+        self.assertFalse(self.runs())
+
+    def test_isolation_from_linked_checkout_and_collision(self):
+        def git(*args):
+            return subprocess.check_output(["git", "-C", self.cwd, *args], text=True, stderr=subprocess.PIPE).strip()
+        git("init", "-b", "main")
+        git("-c","user.name=Test","-c","user.email=test@example.org","commit","--allow-empty","-m","base")
+        parent = self.home / ".claude/worktrees/parent"
+        git("worktree","add","-b","parent",parent)
+        self.cwd = parent
+        git("-c","user.name=Test","-c","user.email=test@example.org","commit","--allow-empty","-m","parent")
+        base = git("rev-parse","HEAD")
+        (parent/"dirty").write_text("parent only")
+        r = self.run_cli("terra","work","test")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        start = self.runs()[0]
+        self.cwd = Path(start[start.index("--cwd")+1])
+        self.assertEqual(self.cwd.resolve(), (parent.parent/"t1-work").resolve())
+        self.assertEqual(git("branch","--show-current"), "delegate/t1-work")
+        self.assertEqual(git("rev-parse","HEAD"), base)
+        self.assertFalse((self.cwd/"dirty").exists())
+        self.assertEqual(start[start.index("--parent")+1], "t1")
+        self.assertNotEqual(self.run_cli("terra","work","again").returncode, 0)
+        self.assertEqual(len(self.runs()), 2)
+
+    def test_revive_only_codex(self):
+        record = {"name":"t1-run","parent":"t1","cwd":str(self.cwd),"model":"gpt-6.2-sol","read_only":True}
+        for kind in ("claude", "codex"):
+            record["session"] = {"kind":kind,"session":self.sid}
+            (self.home/"costs.jsonl").write_text(json.dumps(record))
+            r = self.run_cli("revive","run")
+            if kind == "claude":
+                self.assertIn("codex-only",r.stderr)
+                self.assertFalse(self.runs())
+            else:
+                self.assertEqual(r.returncode,0,r.stderr)
+                start=self.runs()[0]
+                self.assertEqual(start[start.index("--")+1:][:3],["codex","resume",self.sid])
+                self.assertIn("read-only",start)
+
+    def test_daemon_terminal_mapping(self):
+        self.extra_env = {"CODEX_THREAD_ID": self.sid}
+        me = {"address":"t2","title":"project | " + self.sid[:29] + "..."}
+        kids = [{"agent":"codex","address":"t2","state":"live"}]
+        r = self.run_cli("q","--ask","question",me=me,kids=kids)
+        self.assertEqual(r.returncode,0,r.stderr)
+        start=self.runs()[0]
+        self.assertEqual(start[start.index("--parent")+1],"t2")
+        kids.append({"agent":"codex","address":"t3","state":"live"})
+        r = self.run_cli("q","--ask","question",me=me,kids=kids)
+        self.assertIn("uniquely",r.stderr)
+        self.assertEqual(len(self.runs()),2)
+
+
+    def test_refuse_non_codex_parent(self):
+        r = self.run_cli("q", "--ask", "question", me={"address":"t1","status":{"app":"claude-code"}})
+        self.assertIn("codex-only",r.stderr)
+        self.assertFalse(self.runs())
+
+    def test_no_relay_after_start_is_reported(self):
+        path = self.home.parent / "fakebin/hc"
+        path.write_text(FAKE_HC.replace('elif a[0] == "run":', 'elif "--outlive-parent" in a: sys.exit(1)\nelif a[0] == "run":'))
+        r = self.run_cli("q", "--ask", "question")
+        self.assertNotEqual(r.returncode,0)
+        self.assertIn("running but relay failed", r.stderr)

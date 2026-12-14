@@ -92,7 +92,7 @@ def journal(info, ident, name, parent, auto_reports, ask=False, task_text=None, 
            "depth": labels.get("depth"), "cwd": info.get("cwd"), "task": " ".join(task.split())[:300], "wall_s": wall,
            "turns": use.get("turns"), "tokens": use.get("total"), "uncached": use.get("uncached"),
            "cost_usd": use.get("cost_usd"), "auto_reports": auto_reports, "flags": flags, "session": ident,
-           "ask": bool(ask), "parent_session": parent_session}
+           "ask": bool(ask), "read_only": labels.get("read_only") == "1", "parent_session": parent_session}
     if started:
         rec["event"] = "started"
     else:

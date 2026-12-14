@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from delegate_mode import CODEX_ONLY
 import agent_usage as amu  # noqa: E402  (session lookup: Claude by pid, Codex by the id in the title)
 
 ROOT = Path(os.path.dirname(os.path.realpath(__file__))).parent
@@ -53,11 +54,15 @@ def identify(info):
     labels = info.get("labels") or {}
     if labels.get("session"):
         kind, _, sid = labels["session"].partition(":")
+        if CODEX_ONLY and kind != "codex":
+            return None
         return {"kind": kind, "session" if kind == "claude" else "prefix": sid}
     fg = info.get("foreground") or {}
     app = (info.get("status") or {}).get("app") or ""
     name = os.path.basename((fg.get("argv") or [""])[0]) if fg.get("argv") else ""
     if app == "claude-code" or name == "claude":
+        if CODEX_ONLY:
+            return None
         s = amu.claude_session_for_pid(fg.get("pid") or info.get("pid") or 0)
         return {"kind": "claude", "session": s["sessionId"]} if s else None
     if app == "codex" or name == "codex":
