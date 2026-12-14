@@ -147,10 +147,12 @@ Your helpers: `hc-delegate ls`. Message a helper: `hc-tell <name> "…"`; your p
 
 Accept by facts, not by reading code: run the tests, look at `git diff --stat` and failures. Reading a helper's code in
 full is the same expensive steps you got rid of; open only what failed or looks odd. If something is wrong — one message
-to the same helper (`hc-tell <name> "FIX: …"`), don't start a new one. When accepted — remove it:
-`hc kill <full name>; hc rm <full name>` (the full name is in hc-delegate's answer and in `hc-delegate ls`).
+to the same helper (`hc-tell <name> "FIX: …"`), don't start a new one. After accepting the result, immediately run
+`hc-delegate accept <full-name>` with the name from `hc-delegate ls`. Wait for the turn to finish if needed.
+Keep sessions open for fixes or `STUCK`. Only the user closes `--ask` sessions.
+Before reporting completion check `hc-delegate ls` for helpers from this task and resolve or report any failed closure.
 
-`hc kill` closes only the window: the helper's branch and worktree stay. So on acceptance:
+The command verifies session removal and preserves Git work. For edits:
 - write into the current work's note (a plan or notes file): branch, worktree, commit or PR, status (not pushed / PR open /
   merged) — you have no memory between conversations, only files;
 - when the PR is merged and the worktree is clean (`git status --porcelain` and `git log @{u}..HEAD` print nothing) —

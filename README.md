@@ -117,6 +117,15 @@ All messages are one English line, `<KIND> <name> | <payload>`:
 
 `hc-tell` only reaches your parent, children and siblings, and only agent terminals, never a plain shell.
 
+### Accepting work
+
+Review the result when the helper reports `DONE` or the relay sends `AUTO-REPORT`.
+Send `FIX` to the same helper if needed. Once satisfied, use the full name from
+`hc-delegate ls` to run `hc-delegate accept <full-name>`. It closes your direct
+work helper and checks that its terminal disappeared from `hc ls --all`.
+It leaves the branch and worktree intact for separate cleanup after merge.
+Only the user closes question sessions (`--ask`).
+
 ## Limits
 
 Defaults: `max_depth` 3 (helpers of helpers), `max_live` 3 live helpers per session, `max_ask` 3 open question sessions (not counted in `max_live`). A helper may not use a model with a higher `rank` than its own.

@@ -38,7 +38,11 @@ Run commands in the intended Git repository inside Herdr. Check `hc-delegate ls`
 
 Continue your own work in parallel. Use `hc-tell <name> "message"` for clarification. Helpers report via `hc-tell parent "DONE <name> | result"` or `STUCK`. Question sessions return `ANSWER` and agreed `TASK` messages. Helpers must not launch more sessions. Tell helpers the original request language for user-facing results.
 
-Check changes and tests in the assigned worktree. On acceptance record branch, path, commit or PR and publication status in the work note. Follow repository cleanup rules. Keep unpushed work. Inspect token use with `hc-cost tree` and `hc-cost log`. Report delegated work and what you verified yourself.
+Review each `DONE` or `AUTO-REPORT` before closing the session. Check changes and tests in the assigned worktree. Send corrections to the same helper with `hc-tell <name> "FIX: …"`. Keep it open for rework or `STUCK`.
+
+After accepting a result, immediately run `hc-delegate accept <full-name>` using the name from `hc-delegate ls`. This includes read-only and revived helpers. Wait for the turn to finish if needed. The command verifies removal and preserves Git work. Never close `--ask` sessions. Record the branch, worktree, commit or PR and publication status for edits in the work note. Handle worktree cleanup separately after merge.
+
+Before reporting completion, check `hc-delegate ls` for remaining helpers from this task. Resolve or report any failed closure. Inspect token use with `hc-cost tree` and `hc-cost log`. Report delegated work and what you verified yourself.
 
 For a lost helper, check `hc-delegate ls --dead`, then run `hc-delegate revive <full-name>`.
 

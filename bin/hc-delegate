@@ -6,6 +6,7 @@
                                        a question session the person talks to in its own terminal (default: sonnet)
   hc-delegate ls                       your helpers and their status
   hc-delegate ls --dead                recent helpers that are no longer live (journal), with a revive hint
+  hc-delegate accept <full-name>       close a reviewed helper and verify removal (keeps Git work)
   hc-delegate revive <name> [--parent <terminal>] [--session <id>]
                                        start a dead helper again WITH its context (claude --resume / codex resume) in
                                        its folder, same name and labels, a new hc-relay. --parent attaches it to another
@@ -21,7 +22,7 @@ Models (defaults; change them in config.json): luna terra sol astra (Codex), hai
 starts it (its model comes from its `model` label; a session without one — the person's own — may start any).
 Limits (defaults 3/3/3, configurable): depth <= MAX_DEPTH, at most MAX_LIVE live helpers per session, the helper works in the current project folder.
 The task gets a standard ending with the caller's real address, so the helper reports back with hc-tell.
-Safe to allow in Codex rules (prefix_rule ["hc-delegate"]): it can start only these agents, nothing else.
+Safe to allow in Codex rules (prefix_rule ["hc-delegate"]): accept closes only your own completed work helpers.
 Each helper gets a tokenless hc-relay: if it ends a turn without hc-tell, its last answer is sent to you as AUTO-REPORT;
 when the helper ends, its cost goes to $HC_DELEGATE_HOME/costs.jsonl (see hc-cost log). A "started" line with the session
 ids (helper and parent) is written early, so a helper lost with its tab can be revived.
@@ -88,6 +89,7 @@ if CODEX_ONLY:
   hc-delegate <model> <name> "<task>" [--effort low|medium|high] [--read-only]
   hc-delegate [<model>] <name> --ask "<question>"   (read-only, default sol)
   hc-delegate ls [--dead]
+  hc-delegate accept <full-name>       close a reviewed helper and verify removal (keeps Git work)
   hc-delegate revive <name> [--session <id>] [--parent <terminal>]
   hc-delegate worktree <name>          prepare a managed checkout without starting a helper
   hc-delegate cleanup [--apply]        preview or remove merged, clean, pushed worktrees
@@ -279,6 +281,36 @@ def cmd_ls(dead=False):
         print(f"{t.get('name') or t['address']}  {t['address']}  {t.get('status') or '-'}  turn {t.get('turn')}{kind}")
 
 
+def cmd_accept(name):
+    parent = me()["address"]
+    terminals = hc("ls", "--all")["terminals"]
+    matches = [t for t in terminals if t.get("name") == name and t.get("parent") == parent]
+    if len(matches) != 1:
+        fail("expected one direct helper by full name; check hc-delegate ls")
+    target = matches[0]
+    addr = target["address"]
+    info = hc("get", addr)
+    labels = info.get("labels") or {}
+    if (info.get("parent") != parent or info.get("name") != name
+            or info.get("address") != addr or labels.get("delegate") != "1"):
+        fail("not your delegated helper")
+    if labels.get("ask") == "1":
+        fail("the person closes question sessions")
+    if any(t.get("parent") == addr and t.get("state") == "live"
+           and t.get("name") != f"{name[:29]}-r" for t in terminals):
+        fail("helper still has live child sessions")
+    if info.get("state") == "live":
+        if (info.get("status") or {}).get("state") not in ("done", "idle"):
+            fail("wait for the helper to finish its turn before accepting")
+        hc("kill", addr)
+    elif info.get("state") != "finished":
+        fail("unknown helper state")
+    hc("rm", addr)
+    if any(t["address"] == addr for t in hc("ls", "--all")["terminals"]):
+        fail(f"{name} ({addr}) is still present after hc rm")
+    print(f"closed {name} ({addr}); Git work unchanged")
+
+
 def cmd_ls_dead(info, limit=15):
     addr = info["address"]
     mine = session_of(info)
@@ -346,7 +378,7 @@ def cmd_revive(name, new_parent=None, session=None):
     if ask and len(live_children(parent, ask=True)) >= MAX_ASK:
         fail(f"{parent} already has {MAX_ASK} question sessions open; close one first")
     if not ask and len(live_children(parent)) >= MAX_LIVE:
-        fail(f"{parent} already has {MAX_LIVE} live helpers; wait for one or remove a finished one (hc kill/hc rm)")
+        fail(f"{parent} already has {MAX_LIVE} live helpers; wait for one or close a reviewed one (hc-delegate accept <full-name>)")
     read_only = CODEX_ONLY and (ask or entry.get("read_only"))
     if kind == "codex":
         if CODEX_ONLY:
@@ -393,7 +425,7 @@ def cmd_start(alias, name, task, effort, ask=False, read_only=False):
     if ask and len(live_children(addr, ask=True)) >= MAX_ASK:
         fail(f"you already have {MAX_ASK} question sessions open; ask the person to close one, or answer yourself")
     if not ask and len(live_children(addr)) >= MAX_LIVE:
-        fail(f"you already have {MAX_LIVE} live helpers; wait for one or remove a finished one (hc kill/hc rm)")
+        fail(f"you already have {MAX_LIVE} live helpers; wait for one or close a reviewed one (hc-delegate accept <full-name>)")
     full = f"{addr}-{name}"[:32]
     cwd = project_root()
     if CODEX_ONLY:
@@ -445,7 +477,7 @@ def cmd_start(alias, name, task, effort, ask=False, read_only=False):
               f"It sends ANSWER/TASK with hc-tell. Don't kill it: the person closes it.")
         return
     print(f"started {full} ({out.get('address')}): {model} {effort}, depth {depth + 1}. "
-          f"It reports with hc-tell; keep working. Talk to it: hc-tell {name} \"...\". When accepted: hc kill {full}; hc rm {full}")
+          f"It reports with hc-tell; keep working. Talk to it: hc-tell {name} \"...\". After review, close with: hc-delegate accept {full}")
 
 
 def main(argv):
@@ -459,6 +491,10 @@ def main(argv):
             fail("usage: hc-delegate cleanup [--apply]")
         import worktree_cleanup
         return worktree_cleanup.run(apply=bool(argv[1:]))
+    if argv[:1] == ["accept"]:
+        if len(argv) != 2:
+            fail("usage: hc-delegate accept <full-name>")
+        return cmd_accept(argv[1])
     if argv[:1] == ["ls"]:
         return cmd_ls(dead="--dead" in argv)
     if argv[:1] == ["revive"]:

@@ -16,7 +16,17 @@ a = sys.argv[1:]
 with open(os.environ["FAKE_HC_LOG"], "a") as f:
     f.write(json.dumps(a) + "\n")
 if a[0] == "get":
-    print(json.dumps(state["me"]))
+    print(json.dumps(next((k for k in state["kids"] if k["address"] == a[-1]), state["me"])))
+elif a[0] in ("kill", "rm"):
+    for k in state["kids"][:]:
+        if k["address"] != a[-1]:
+            continue
+        if a[0] == "kill":
+            k["state"] = "finished"
+        elif not k.get("stuck"):
+            state["kids"].remove(k)
+    with open(os.environ["FAKE_HC_STATE"], "w") as f:
+        json.dump(state, f)
 elif a[0] == "ls":
     label = a[a.index("--label") + 1] if "--label" in a else ""
     kids = state.get("kids", [])
@@ -60,6 +70,43 @@ class Base(unittest.TestCase):
 
     def calls(self):
         return [json.loads(l) for l in self.log.read_text().splitlines()] if self.log.exists() else []
+
+
+class Acceptance(Base):
+    def helper(self, **changes):
+        return dict({"address": "t9", "parent": "t1", "name": "t1-work", "state": "live",
+                     "status": {"state": "done"}, "labels": {"delegate": "1"}}, **changes)
+
+    def actions(self):
+        return [c for c in self.calls() if c[0] in ("kill", "rm")]
+
+    def test_accept_checks_removal_by_address_and_leaves_relay_to_exit(self):
+        (self.home / "codex-only").touch()
+        relay = self.helper(address="t10", parent="t9", name="t1-work-r")
+        r = self.run_cli("accept", "t1-work", kids=[self.helper(), relay])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.actions(), [["kill", "--json", "t9"], ["rm", "--json", "t9"]])
+        self.assertEqual(self.calls()[-1], ["ls", "--json", "--all"])
+
+    def test_finished_only_needs_removal(self):
+        r = self.run_cli("accept", "t1-work", kids=[self.helper(state="finished", status=None)])
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.actions(), [["rm", "--json", "t9"]])
+
+    def test_refuses_unrelated_or_busy_helpers(self):
+        for kids in ([], [self.helper(parent="t2")], [self.helper(labels={})],
+                     [self.helper(labels={"delegate": "1", "ask": "1"})],
+                     [self.helper(status={"state": "working"})], [self.helper(status=None)],
+                     [self.helper(), self.helper(address="t10", parent="t9", name="sub")]):
+            with self.subTest(kids=kids):
+                r = self.run_cli("accept", "t1-work", kids=kids)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual(self.actions(), [])
+
+    def test_does_not_claim_success_when_rm_leaves_terminal(self):
+        r = self.run_cli("accept", "t1-work", kids=[self.helper(stuck=True)])
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("still present", r.stderr)
 
 
 class Parsing(Base):
